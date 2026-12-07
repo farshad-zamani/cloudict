@@ -75,6 +75,8 @@
                 <TextBlock Text="{loc:Tr Settings_HelperBrowser}" Classes="h2"/>
                 <TextBlock Text="{loc:Tr Settings_HelperBrowserHint}" Classes="hint" TextWrapping="Wrap"/>
                 <ComboBox x:Name="CmbHelperBrowser" Width="380" HorizontalAlignment="Left"/>
+                <CheckBox x:Name="ChkPrioritizeSpeech" Content="{loc:Tr Settings_PrioritizeSpeech}"/>
+                <TextBlock Text="{loc:Tr Settings_PrioritizeSpeechHint}" Classes="hint" TextWrapping="Wrap"/>
               </StackPanel>
             </Border>
           </StackPanel>

@@ -192,6 +192,12 @@ namespace Cloudict.Abstractions
         /// </summary>
         ICaretContext CaretContext { get; }
 
+        /// <summary>
+        /// Gives the helper browser priority while dictation runs. Never null; may report itself
+        /// unsupported.
+        /// </summary>
+        ISpeechPriority SpeechPriority { get; }
+
         /// <summary>Recomputed from the services above; call after a permission may have changed.</summary>
         PlatformCapabilities GetCapabilities();
     }

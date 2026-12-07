@@ -67,6 +67,24 @@ samples flush the final tail once and request Stop without clearing or restartin
 Only a reset explicitly requested as keep-alive recovery may be cancelled by changing that option;
 normal dictation resets always finish, unless the user presses Stop or the machine suspends.
 
+Since 3.2.17 the engine also knows *why* the page stopped. A read-only watch registered before the
+page's scripts (`Page.addScriptToEvaluateOnNewDocument`) records the Web Speech recognizer's own
+events, and `GoogleTranslateEngine.Classify` sorts each stop into idle (`no-speech` eight seconds after
+an unspoken start, or a clean end about fourteen seconds after the last word — measured against the
+live page) or fault (a `network` error, a session ended within 1.5 s of starting, or one ended while
+speaking or within 4 s of a result). Idle stops follow `KeepMicrophoneActive` exactly as before; a
+fault is recovered at the first off sample in both modes. Consecutive network faults escalate the next
+start: restart, then a fresh page, then a fresh browser. `DictationSession.LostShownWords` treats a
+loss of at least four words and 30 % of the text as the page discarding what it showed: those words
+are kept and flushed, and recognition restarts. A gone browser (closed window, crash) is detected
+from ChromeDriver's errors and rebuilt on the next start. Google's consent cookie (`SOCS=CAI`) is
+preset before every navigation, and an idle page is reloaded after the machine's addresses change.
+
+While listening, `PrioritizeSpeech` (default on) raises the helper's browser and driver processes to
+above-normal priority outside Windows' power throttling, switches on Windows' Wi-Fi media streaming
+mode, and blocks the page's translation, error-report and telemetry requests with
+`Network.setBlockedURLs`. All three are undone on Stop.
+
 Two guards in there are worth knowing about, because both fixed real bugs:
 
 - A reset only fires when a word was actually transferred since the last one. Without that, an idle

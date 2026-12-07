@@ -465,5 +465,14 @@
   "Settings_Exported": "Backup exported.",
   "Settings_Imported": "Imported for review. Save to apply.",
   "Settings_ImportFailed": "Could not import. Choose a valid Cloudict backup of the matching type (up to 8 MB).",
-  "Settings_ExportFailed": "Could not export. Check your settings and choose a writable location."
+  "Settings_ExportFailed": "Could not export. Check your settings and choose a writable location.",
+  "Main_St_ConsentNeeded": "Google is asking for cookie consent in the helper browser. Choose an option there; Cloudict carries on as soon as Google Translate appears.",
+  "Main_St_ReloadingPage": "Loading Google Translate afresh…",
+  "Main_St_RestartingBrowser": "The helper browser stopped responding; opening a new one…",
+  "Main_St_PageRefreshedAfterNetwork": "Network changed; Google Translate was reloaded and is ready.",
+  "Main_St_RecoveringRecognition": "Google's recognition broke off; keeping your words and restarting it…",
+  "Main_St_PageDroppedText": "Google Translate dropped words it had shown; keeping them and restarting recognition…",
+  "Main_St_RecognitionUnreachable": "Google's speech recognition kept failing. Your words were kept. Check the internet connection, then press Start.",
+  "Settings_PrioritizeSpeech": "Give dictation priority while it runs",
+  "Settings_PrioritizeSpeechHint": "While dictating: the helper browser runs ahead of other programs, Wi-Fi background scans pause (Windows), and the Google Translate page's own translation and tracking requests are held back so your voice has the connection to itself. Everything returns to normal when dictation stops."
 }

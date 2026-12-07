@@ -170,6 +170,14 @@ namespace Cloudict
         public bool KeepMicrophoneActive { get; set; } = true;
 
         /// <summary>
+        /// While dictation runs, put the helper browser first: its processes ahead of other programs,
+        /// Wi-Fi background scans paused (Windows), and the Google Translate page's own translation
+        /// and telemetry requests held back so the recording has the connection to itself. Undone
+        /// when dictation stops.
+        /// </summary>
+        public bool PrioritizeSpeech { get; set; } = true;
+
+        /// <summary>
         /// Whether the helper browser opens by itself when Cloudict starts.
         ///
         /// <para>On by default: nothing can be dictated until it is open, so making the user press a

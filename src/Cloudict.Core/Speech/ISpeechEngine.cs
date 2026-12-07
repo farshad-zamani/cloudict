@@ -29,6 +29,13 @@ namespace Cloudict.Speech
         /// <summary>The page's listening state; null if this engine cannot determine it.</summary>
         Task<bool?> IsMicrophoneOnAsync() => Task.FromResult<bool?>(null);
 
+        /// <summary>
+        /// Why the page's microphone went off by itself, asked once it has been seen off. Engines
+        /// that cannot tell report <see cref="PageStopKind.Unknown"/>, which keeps the behaviour
+        /// that existed before this was asked at all.
+        /// </summary>
+        Task<PageStopKind> ClassifyPageStopAsync() => Task.FromResult(PageStopKind.Unknown);
+
         /// <summary>The text the page is currently showing, or empty.</summary>
         Task<string> ReadRecognizedTextAsync();
 
@@ -43,5 +50,22 @@ namespace Cloudict.Speech
         /// assuming it worked.
         /// </summary>
         Task<MicResetResult> ResetMicrophoneAsync();
+    }
+
+    /// <summary>Why the recognition page stopped listening without being asked to.</summary>
+    public enum PageStopKind
+    {
+        /// <summary>Cannot be told; treated as before: an idle stop after it persists.</summary>
+        Unknown,
+
+        /// <summary>Google stopped because nobody was speaking. The keep-listening switch decides.</summary>
+        Idle,
+
+        /// <summary>
+        /// Recognition broke: a network error, a session that died as it began, or one cut off while
+        /// words were still arriving. Recovered at once, whatever the keep-listening switch says —
+        /// the user is in the middle of dictating.
+        /// </summary>
+        Fault
     }
 }

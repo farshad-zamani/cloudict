@@ -47,7 +47,10 @@ namespace Cloudict.App.Views
 
             _settings = AppServices.Settings.LoadSettings();
 
-            _engine = new GoogleTranslateEngine(AppServices.Browser, () => _settings);
+            _engine = new GoogleTranslateEngine(AppServices.Browser, () => _settings)
+            {
+                Priority = AppServices.Platform.SpeechPriority
+            };
             _engine.StatusChanged += OnEngineStatus;
             _engine.BrowserOpenChanged += OnBrowserOpenChanged;
 
@@ -1116,9 +1119,10 @@ namespace Cloudict.App.Views
 
                 await StopDictationAsync(notify: false);
 
-                var message = keepAliveDisabled ? "Main_St_MicStoppedManualMode" : "Main_St_MicLost";
+                var reason = _session.AutoStopReasonKey;
+                var message = keepAliveDisabled ? "Main_St_MicStoppedManualMode" : reason ?? "Main_St_MicLost";
                 SetStatus(Loc.Get(message));
-                if (!alreadyTold) Notify(Loc.Get(keepAliveDisabled ? message : "Notify_MicLost"));
+                if (!alreadyTold) Notify(Loc.Get(keepAliveDisabled || reason != null ? message : "Notify_MicLost"));
             });
 
         /// <summary>

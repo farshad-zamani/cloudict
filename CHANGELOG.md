@@ -8,6 +8,24 @@ project aims to follow [Semantic Versioning](https://semver.org/).
 > over a long period before being published as free, open-source software. The entries below
 > document the public releases.
 
+## [3.2.17] – 2026-12-07
+
+### Fixed
+- After a change of network or IP address, starting the microphone no longer fails at once and leaves
+  the helper browser to be reopened by hand: a failed start reloads Google Translate, repeated network
+  failures open a new helper browser, and an idle page is reloaded when the network changes.
+- Google's cookie-consent page no longer appears in the helper browser (the consent cookie is set
+  before every load); if it ever does, Cloudict answers it or waits for you instead of closing the window.
+- A helper browser closed by hand or crashed is reopened automatically on the next Start.
+- When recognition breaks mid-dictation (network error, a session cut off while you speak, or Google
+  Translate throwing away words it had shown), every word already seen is kept and recognition restarts
+  at once — also with keep-listening off. After four failed recoveries dictation stops with a clear reason.
+
+### Added
+- **Give dictation priority while it runs** (on by default): above-normal priority for the helper
+  browser, Windows Wi-Fi media streaming mode, and the page's own translation/telemetry requests held
+  back while dictating. All undone on Stop.
+
 ## [3.2.16] – 2026-11-06
 
 ### Fixed

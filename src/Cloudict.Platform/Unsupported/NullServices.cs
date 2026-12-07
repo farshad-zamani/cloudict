@@ -96,4 +96,15 @@ namespace Cloudict.Platform.Unsupported
         public void RecoverInterruptedSession() { }
         public void Dispose() { }
     }
+
+    /// <summary>
+    /// Linux and macOS: raising a process above normal needs root there, and neither has an
+    /// equivalent of Windows' Wi-Fi media streaming mode that an application can ask for.
+    /// </summary>
+    internal sealed class NullSpeechPriority : ISpeechPriority
+    {
+        public bool IsSupported => false;
+        public void BoostProcessTree(int rootProcessId) { }
+        public void SetLowLatencyNetwork(bool enabled) { }
+    }
 }

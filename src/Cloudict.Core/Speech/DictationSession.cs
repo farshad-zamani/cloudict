@@ -45,6 +45,14 @@ namespace Cloudict.Speech
         private int _microphoneMisses;
         private bool _microphoneFailed;
 
+        /// <summary>
+        /// Recoveries from a broken recognition session since the page last produced new text. A
+        /// connection that is really down fails every time; after <see cref="MaxFaultRecoveries"/>
+        /// the session stops and says so instead of restarting forever.
+        /// </summary>
+        private int _faultRecoveries;
+        internal const int MaxFaultRecoveries = 4;
+
         // --- recognition state -------------------------------------------------------------
         private readonly List<string> _allWords = new List<string>();
         private int _lastProcessedWordIndex = -1;
@@ -181,6 +189,12 @@ namespace Cloudict.Speech
         public bool StoppedForDisabledKeepAlive { get; private set; }
 
         /// <summary>
+        /// The localization key that explains the last <see cref="AutoStopped"/>, when it is more
+        /// specific than "the microphone was lost". Null otherwise.
+        /// </summary>
+        public string AutoStopReasonKey { get; private set; }
+
+        /// <summary>
         /// True while the microphone is being restarted. The microphone genuinely is off during this
         /// second or so, which the status badge would otherwise report as the user having lost it.
         /// </summary>
@@ -222,7 +236,9 @@ namespace Cloudict.Speech
             _suspendRecognition = false;
             _microphoneFailed = false;
             StoppedForDisabledKeepAlive = false;
+            AutoStopReasonKey = null;
             _microphoneMisses = 0;
+            _faultRecoveries = 0;
             _lastHealthCheck = Stopwatch.GetTimestamp();
             Interlocked.Exchange(ref _resumeReported, 0);
 
@@ -413,6 +429,20 @@ namespace Cloudict.Speech
                         continue;
                     }
 
+                    // Words the page had already shown have vanished from it — Google Translate
+                    // occasionally throws away half of what it was showing mid-sentence, usually
+                    // just before its recognition stops. Taking the shorter text at face value lost
+                    // those words, and worse, left the record of typed words pointing past the end of
+                    // the page, so nothing more was typed until dictation was stopped and started by
+                    // hand. They are kept and sent instead, and recognition is started afresh so the
+                    // page and the record agree again.
+                    if (!_awaitingEmptyPage && LostShownWords(text))
+                    {
+                        DiagnosticLog.Write("DictationSession", "the page dropped words it had already shown; keeping them and restarting recognition");
+                        await RecoverFromPageFaultAsync("Main_St_PageDroppedText");
+                        continue;
+                    }
+
                     // The box changed while it was still expected to empty. If it is the finished
                     // phrase with more speech added, the word bookkeeping still holds and only the
                     // new tail goes out; if it is an unrelated utterance, the box did empty at some
@@ -448,6 +478,9 @@ namespace Cloudict.Speech
                 _lastTextUpdateTime = DateTime.Now;
                 _lastRecognizedText = text;
 
+                // Recognition is working again; any earlier failures are history.
+                _faultRecoveries = 0;
+
                 // The page reports the whole phrase each time, revising earlier words as it goes,
                 // so the list is rebuilt rather than appended to. Words already transferred are
                 // protected by _lastProcessedWordIndex.
@@ -470,6 +503,20 @@ namespace Cloudict.Speech
                 return false;
             }
 
+            // Off. Why, before anything else: a session that broke while the user was dictating —
+            // a network error, one that died as it started, one cut off mid-sentence — is recovered
+            // straight away, and whatever the keep-listening switch says. That switch is about
+            // Google stopping because nobody spoke; treating a failure as that case is what used to
+            // end dictation in the middle of a sentence.
+            var why = await _engine.ClassifyPageStopAsync();
+            if (!IsRunning) return true;
+            if (why == PageStopKind.Fault)
+            {
+                _microphoneMisses = 0;
+                await RecoverFromPageFaultAsync("Main_St_RecoveringRecognition");
+                return true;
+            }
+
             if (++_microphoneMisses < 3) return false;
             if (!Settings.KeepMicrophoneActive)
             {
@@ -479,7 +526,7 @@ namespace Cloudict.Speech
                 {
                     var finalText = await _engine.ReadRecognizedTextAsync();
                     if (!IsRunning) return true;
-                    if (!string.IsNullOrWhiteSpace(finalText) && finalText != _lastRecognizedText)
+                    if (!string.IsNullOrWhiteSpace(finalText) && finalText != _lastRecognizedText && !LostShownWords(finalText))
                     {
                         OnRecognizedText(finalText);
                         RecognizedTextChanged?.Invoke(this, finalText);
@@ -498,6 +545,57 @@ namespace Cloudict.Speech
             Report("Main_St_RecoveringMic");
             await PerformResetAsync(keepAliveRecovery: true);
             return true;
+        }
+
+        /// <summary>
+        /// Recovers from recognition that broke while the user was dictating: what is pending goes
+        /// out, the page is cleared and its microphone restarted — exactly the stop-and-start the user
+        /// otherwise had to do by hand. The engine decides on the way whether the page or the whole
+        /// browser needs replacing first. Gives up, keeping every word, if it keeps failing.
+        /// </summary>
+        private async Task RecoverFromPageFaultAsync(string statusKey)
+        {
+            if (!IsRunning) return;
+
+            if (++_faultRecoveries > MaxFaultRecoveries)
+            {
+                DiagnosticLog.Write("DictationSession", "recognition kept failing; keeping pending words and requesting stop");
+                _suspendRecognition = true;
+                _microphoneFailed = true;
+                await FlushPendingWordsAsync();
+                if (!IsRunning) return;
+
+                AutoStopReasonKey = "Main_St_RecognitionUnreachable";
+                Report(AutoStopReasonKey);
+                AutoStopped?.Invoke(this, EventArgs.Empty);
+                return;
+            }
+
+            DiagnosticLog.Write("DictationSession", $"recognition broke ({statusKey}); recovery {_faultRecoveries} of {MaxFaultRecoveries}");
+            Report(statusKey);
+            await PerformResetAsync();
+        }
+
+        /// <summary>
+        /// True when <paramref name="text"/> is missing a good part of what the page was showing
+        /// a moment ago. See <see cref="LostShownWords(IReadOnlyList{string}, IReadOnlyList{string})"/>.
+        /// </summary>
+        private bool LostShownWords(string text)
+        {
+            var now = Whitespace.Split(text.Trim()).Where(w => w.Length > 0).ToList();
+            lock (_gate) return LostShownWords(_allWords, now);
+        }
+
+        /// <summary>
+        /// Google revises what it shows all the time, and a revision can make the text a word or two
+        /// shorter ("I would" becoming "I'd"). Losing four words or more and nearly a third of the
+        /// text at once is not a revision: it is the page discarding what it had.
+        /// </summary>
+        internal static bool LostShownWords(IReadOnlyList<string> shown, IReadOnlyList<string> now)
+        {
+            if (shown == null || now == null || shown.Count < 5) return false;
+            var lost = shown.Count - now.Count;
+            return lost >= 4 && now.Count * 10 <= shown.Count * 7;
         }
 
         private void RequestMicrophoneStop()
@@ -637,7 +735,7 @@ namespace Cloudict.Speech
                 // Sample that tail before clearing, using the existing word index to avoid repeats.
                 var finalText = await _engine.ReadRecognizedTextAsync();
                 if (!IsRunning) return;
-                if (!string.IsNullOrWhiteSpace(finalText) && finalText != _lastRecognizedText)
+                if (!string.IsNullOrWhiteSpace(finalText) && finalText != _lastRecognizedText && !LostShownWords(finalText))
                     OnRecognizedText(finalText);
 
                 await FlushPendingWordsAsync();

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Net.NetworkInformation;
 using System.Threading;
 using System.Threading.Tasks;
 using Cloudict.Abstractions;
@@ -10,6 +11,7 @@ using OpenQA.Selenium.Chrome;
 using OpenQA.Selenium.Chromium;
 using OpenQA.Selenium.Edge;
 using OpenQA.Selenium.Support.UI;
+using Newtonsoft.Json.Linq;
 
 namespace Cloudict.Speech
 {
@@ -87,11 +89,52 @@ namespace Cloudict.Speech
         private bool _ready;
         private bool _disposed;
 
+        /// <summary>The driver process, whose descendants are the helper browser.</summary>
+        private DriverService _service;
+
+        /// <summary>
+        /// Set when the driver can no longer reach the browser: the window was closed by hand, Chrome
+        /// crashed, or the driver itself went away. Every command then fails, and the only cure is a
+        /// new browser — which used to mean the user opening Cloudict's window and pressing the
+        /// browser button twice. The next start now does that itself.
+        /// </summary>
+        private volatile bool _sessionLost;
+
+        /// <summary>The page should be loaded afresh before the microphone is next switched on.</summary>
+        private volatile bool _pageStale;
+
+        /// <summary>
+        /// Recognition sessions in a row that died on a network error, or the instant they began.
+        /// Each one escalates the next start: first a plain restart, then a fresh page, then a fresh
+        /// browser. Cleared as soon as a session hears something.
+        /// </summary>
+        private int _networkFailures;
+
+        /// <summary>The end of the last session already counted in <see cref="_networkFailures"/>.</summary>
+        private long _countedEnd;
+
+        private bool _trafficBlocked;
+        private bool _networkDomainEnabled;
+        private bool _lowLatency;
+
+        /// <summary>The machine's addresses when the page was last loaded; see <see cref="OnNetworkAddressChanged"/>.</summary>
+        private string _pageAddresses;
+        private Timer _networkSettle;
+
         public GoogleTranslateEngine(BrowserProvisioner provisioner, Func<AppSettings> settingsAccessor)
         {
             _provisioner = provisioner ?? throw new ArgumentNullException(nameof(provisioner));
             _settings = settingsAccessor ?? throw new ArgumentNullException(nameof(settingsAccessor));
+
+            try { NetworkChange.NetworkAddressChanged += OnNetworkAddressChanged; }
+            catch (Exception ex) { Log($"network changes cannot be watched here: {ex.GetType().Name}"); }
         }
+
+        /// <summary>
+        /// Raises the helper browser's priority while dictation runs. Optional: without one the
+        /// engine behaves exactly as before.
+        /// </summary>
+        public ISpeechPriority Priority { get; set; }
 
         /// <summary>Progress and error updates, as localization keys.</summary>
         public event EventHandler<EngineStatusEventArgs> StatusChanged;
@@ -140,94 +183,105 @@ namespace Cloudict.Speech
                 lock (_gate)
                 {
                     if (IsBrowserOpen) return true;
-
-                    try
-                    {
-                        var preference = HelperBrowsers.Normalise(_settings()?.HelperBrowser);
-                        if (_provisionPreference != preference) _provision = null;
-
-                        // Browsers found unusable while opening: in automatic mode the next one is
-                        // tried instead. Three rounds cover every browser there is to try.
-                        var skip = new List<BrowserKind>();
-
-                        for (var round = 0; round < 3; round++)
-                        {
-                            _provision ??= _provisioner.Resolve(
-                                status => Report(status.MessageKey, status.Args), ct: ct, preference: preference, skip: skip);
-                            _provisionPreference = preference;
-
-                            var browserName = _provision.Browser?.DisplayName ?? "Google Chrome";
-                            Log($"helper browser: {browserName} {_provision.ChromeVersion}, driver {_provision.DriverVersion} [{_provision.DriverSource}]");
-
-                            Report("Main_St_OpeningGT");
-                            _driver = CreateDriver(_provision);
-
-                            // The page is loaded up to three times before giving up. What used to happen
-                            // instead: a page that failed to load — no network yet just after a reboot,
-                            // a DNS hiccup, Google returning an error — left the voice button missing,
-                            // the wait below simply timed out, and Cloudict announced the browser ready
-                            // over a Chrome window showing an error. The result was a window that looked
-                            // open and could not dictate a word.
-                            if (!LoadPageWithRetries(3))
-                            {
-                                Report("Main_St_PageLoadFailed");
-                                CloseInternal();
-                                return false;
-                            }
-
-                            if (_provision.NeedsSpeechCheck)
-                            {
-                                Report("Browser_St_CheckingSpeech_Fmt", browserName);
-                                var verdict = CheckSpeechRecognition();
-                                Log($"{browserName} speech check: {verdict}");
-
-                                if (verdict == SpeechVerdict.Unavailable)
-                                {
-                                    _provisioner.RecordSpeechCheck(_provision.Browser, works: false);
-                                    CloseInternal();
-
-                                    if (preference == HelperBrowsers.Auto)
-                                    {
-                                        skip.Add(_provision.Kind);
-                                        _provision = null;
-                                        Report("Browser_St_SpeechFallback_Fmt", browserName);
-                                        continue;
-                                    }
-
-                                    _provision = null;
-                                    Report("Browser_Err_SpeechUnavailable_Fmt", browserName);
-                                    return false;
-                                }
-
-                                if (verdict == SpeechVerdict.Works)
-                                    _provisioner.RecordSpeechCheck(_provision.Browser, works: true);
-                            }
-
-                            _ready = true;
-
-                            Report("Main_St_BrowserReadyPressGreen");
-                            BrowserOpenChanged?.Invoke(this, true);
-                            return true;
-                        }
-
-                        Report("Browser_Err_NoBrowser");
-                        return false;
-                    }
-                    catch (BrowserProvisioner.ProvisionException ex)
-                    {
-                        // Already an actionable message ("install Chrome"); pass the key through.
-                        Report(ex.MessageKey);
-                        CloseInternal();
-                        return false;
-                    }
-                    catch (Exception ex)
-                    {
-                        Report("Main_St_BrowserStartErrorPrefix_Fmt", ex.Message);
-                        CloseInternal();
-                        return false;
-                    }
+                    return OpenBrowserCore(ct);
                 }
             }, ct);
+        }
+
+        /// <summary>The body of <see cref="OpenBrowserAsync"/>. Caller holds <see cref="_gate"/>.</summary>
+        private bool OpenBrowserCore(CancellationToken ct)
+        {
+            try
+            {
+                var preference = HelperBrowsers.Normalise(_settings()?.HelperBrowser);
+                if (_provisionPreference != preference) _provision = null;
+
+                // Browsers found unusable while opening: in automatic mode the next one is
+                // tried instead. Three rounds cover every browser there is to try.
+                var skip = new List<BrowserKind>();
+
+                for (var round = 0; round < 3; round++)
+                {
+                    _provision ??= _provisioner.Resolve(
+                        status => Report(status.MessageKey, status.Args), ct: ct, preference: preference, skip: skip);
+                    _provisionPreference = preference;
+
+                    var browserName = _provision.Browser?.DisplayName ?? "Google Chrome";
+                    Log($"helper browser: {browserName} {_provision.ChromeVersion}, driver {_provision.DriverVersion} [{_provision.DriverSource}]");
+
+                    Report("Main_St_OpeningGT");
+                    _driver = CreateDriver(_provision);
+                    _sessionLost = false;
+                    InstallSpeechWatch();
+
+                    // The page is loaded up to three times before giving up. What used to happen
+                    // instead: a page that failed to load — no network yet just after a reboot,
+                    // a DNS hiccup, Google returning an error — left the voice button missing,
+                    // the wait below simply timed out, and Cloudict announced the browser ready
+                    // over a Chrome window showing an error. The result was a window that looked
+                    // open and could not dictate a word.
+                    if (!LoadPageWithRetries(3))
+                    {
+                        Report("Main_St_PageLoadFailed");
+                        CloseInternal();
+                        return false;
+                    }
+
+                    if (_provision.NeedsSpeechCheck)
+                    {
+                        Report("Browser_St_CheckingSpeech_Fmt", browserName);
+                        var verdict = CheckSpeechRecognition();
+                        Log($"{browserName} speech check: {verdict}");
+
+                        if (verdict == SpeechVerdict.Unavailable)
+                        {
+                            _provisioner.RecordSpeechCheck(_provision.Browser, works: false);
+                            CloseInternal();
+
+                            if (preference == HelperBrowsers.Auto)
+                            {
+                                skip.Add(_provision.Kind);
+                                _provision = null;
+                                Report("Browser_St_SpeechFallback_Fmt", browserName);
+                                continue;
+                            }
+
+                            _provision = null;
+                            Report("Browser_Err_SpeechUnavailable_Fmt", browserName);
+                            return false;
+                        }
+
+                        if (verdict == SpeechVerdict.Works)
+                            _provisioner.RecordSpeechCheck(_provision.Browser, works: true);
+                    }
+
+                    _ready = true;
+
+                    // Up from the start, not only once the microphone is on: the page itself
+                    // is what runs recognition, and it is created now.
+                    BoostHelperProcesses();
+
+                    Report("Main_St_BrowserReadyPressGreen");
+                    BrowserOpenChanged?.Invoke(this, true);
+                    return true;
+                }
+
+                Report("Browser_Err_NoBrowser");
+                return false;
+            }
+            catch (BrowserProvisioner.ProvisionException ex)
+            {
+                // Already an actionable message ("install Chrome"); pass the key through.
+                Report(ex.MessageKey);
+                CloseInternal();
+                return false;
+            }
+            catch (Exception ex)
+            {
+                Report("Main_St_BrowserStartErrorPrefix_Fmt", ex.Message);
+                CloseInternal();
+                return false;
+            }
         }
 
         /// <summary>Closes the helper browser and forgets the session.</summary>
@@ -244,6 +298,11 @@ namespace Cloudict.Speech
         {
             IsListening = false;
             _ready = false;
+            _trafficBlocked = false;
+            _networkDomainEnabled = false;
+            _pageStale = false;
+            Interlocked.Exchange(ref _networkFailures, 0);
+            SetLowLatencyNetwork(false);
 
             if (_driver == null) return;
 
@@ -251,6 +310,8 @@ namespace Cloudict.Speech
             catch (Exception ex) { Debug.WriteLine($"[GoogleTranslateEngine] quit failed: {ex.Message}"); }
 
             _driver = null;
+            _service = null;
+            _sessionLost = false;
             BrowserOpenChanged?.Invoke(this, false);
         }
 
@@ -369,6 +430,7 @@ namespace Cloudict.Speech
             // Only when the browser outran every driver available and the network could not help.
             if (provision.RequiresBuildCheckOverride) service.DisableBuildCheck = true;
 
+            _service = service;
             return isEdge
                 ? new EdgeDriver((EdgeDriverService)service, (EdgeOptions)options)
                 : new ChromeDriver((ChromeDriverService)service, (ChromeOptions)options);
@@ -437,6 +499,10 @@ namespace Cloudict.Speech
         {
             if (!IsBrowserOpen) return false;
 
+            // A browser that has gone away is certainly not listening. Reporting "cannot tell"
+            // instead is what left a session running over a closed Chrome window indefinitely.
+            if (_sessionLost) return false;
+
             return MicState() switch
             {
                 "on" => true,
@@ -482,18 +548,50 @@ namespace Cloudict.Speech
 
             Report("Main_St_ActivatingMic");
 
+            // A closed or crashed browser, a page that has been redirected (Google's consent page),
+            // or one that has just failed on the network: put that right first, instead of clicking
+            // at a page that cannot work and leaving the user to restart the browser by hand.
+            if (!EnsureUsablePage()) return Failed();
+
+            if (TryStartOnPage()) return Started();
+
+            // The button would not come on. One fresh copy of the page before giving up: whatever
+            // state the old one was in — after a long idle spell, a change of network, an error in
+            // its own scripts — does not survive a reload.
+            Log("the microphone would not start; loading Google Translate afresh and trying once more");
+            if (!_sessionLost && ReloadPage() && TryStartOnPage()) return Started();
+
+            if (_sessionLost && RebuildBrowser() && TryStartOnPage()) return Started();
+
+            return Failed();
+
+            bool Failed()
+            {
+                Report("Main_St_MicButtonNotFound");
+                IsListening = false;
+                return false;
+            }
+
+            bool Started()
+            {
+                IsListening = true;
+                _pageStale = false;   // whatever it was stale for, it works
+                ApplySpeechPriority(true);
+                Report("Main_St_MicActivated");
+                return true;
+            }
+        }
+
+        /// <summary>Clicks the page's voice button on and watches it come on.</summary>
+        private bool TryStartOnPage()
+        {
             // Covers the case where the page reloaded after the browser was opened; when it is
             // already there this returns immediately.
             WaitForVoiceButton(TimeSpan.FromSeconds(10));
 
             for (int attempt = 0; attempt < 3; attempt++)
             {
-                if (MicState() == "on")
-                {
-                    IsListening = true;
-                    Report("Main_St_MicActivated");
-                    return true;
-                }
+                if (MicState() == "on") return true;
                 if (attempt > 0)
                 {
                     Report("Main_St_MicAttempt", attempt + 1);
@@ -523,25 +621,16 @@ namespace Cloudict.Speech
 
                     if (MicState() != "on") continue;
 
-                    IsListening = true;
                     Log("microphone activated via jsname toggle");
-                    Report("Main_St_MicActivated");
                     return true;
                 }
 
-                if (TryClickAny(MicXPaths()))
-                {
-                    if (WaitForMicState("on", TimeSpan.FromSeconds(3)))
-                    {
-                        IsListening = true;
-                        Report("Main_St_MicActivated");
-                        return true;
-                    }
-                }
+                if (TryClickAny(MicXPaths()) && WaitForMicState("on", TimeSpan.FromSeconds(3)))
+                    return true;
+
+                if (_sessionLost) return false;
             }
 
-            Report("Main_St_MicButtonNotFound");
-            IsListening = false;
             return false;
         }
 
@@ -559,6 +648,10 @@ namespace Cloudict.Speech
                     // Start restores it. Other browsers, origins and applications are unaffected.
                     var released = SetMicrophonePermission("denied");
                     if (released) IsListening = false;
+
+                    // Dictation is over: the machine's network and the page's own traffic go back
+                    // to normal. Resets do not come through here, so priority holds across them.
+                    ApplySpeechPriority(false);
                     return stopped || released;
                 }).ConfigureAwait(false);
             }
@@ -725,18 +818,33 @@ namespace Cloudict.Speech
                         Thread.Sleep(1200);
                     }
 
+                    // Before every navigation, not once: a new browser has an empty profile, and
+                    // this is what keeps Google's cookie-consent page from standing in for the
+                    // translator (see PresetConsentCookie).
+                    PresetConsentCookie();
                     _driver.Navigate().GoToUrl(BuildUrl());
 
                     Report("Main_St_WaitingPageLoad");
                     new WebDriverWait(_driver, TimeSpan.FromSeconds(30)).Until(
                         d => ((IJavaScriptExecutor)d).ExecuteScript("return document.readyState").Equals("complete"));
 
+                    if (OnConsentPage() && !PassConsentPage())
+                    {
+                        // Could not be answered from here. It is left to the user — with the window
+                        // kept open and the reason on the status line — rather than waited out and
+                        // the window closed under them, which is what the timeout below used to do.
+                        Report("Main_St_ConsentNeeded");
+                        Log("Google's consent page could not be answered automatically; waiting for the user");
+                        if (WaitForVoiceButton(TimeSpan.FromSeconds(120))) return PageLoaded();
+                        continue;
+                    }
+
                     // Google Translate is a single-page app that builds its controls after the
                     // document is done, so the button is the only honest readiness signal.
                     // A shorter wait on the first go: a page that is going to work usually shows the
                     // button within a few seconds, and reloading beats waiting out a dead one.
                     var patience = attempt == attempts ? TimeSpan.FromSeconds(25) : TimeSpan.FromSeconds(12);
-                    if (WaitForVoiceButton(patience)) return true;
+                    if (WaitForVoiceButton(patience)) return PageLoaded();
                 }
                 catch (WebDriverException ex)
                 {
@@ -747,6 +855,13 @@ namespace Cloudict.Speech
 
             Log("Google Translate never became usable");
             return false;
+
+            bool PageLoaded()
+            {
+                _pageStale = false;
+                _pageAddresses = AddressFingerprint();
+                return true;
+            }
         }
 
         /// <summary>
@@ -1021,6 +1136,530 @@ namespace Cloudict.Speech
 
         #endregion
 
+        #region Page health: consent, recovery and network changes
+
+        /// <summary>
+        /// Watches the page's own speech recognizer, so a stop can be told apart from a failure.
+        ///
+        /// <para>Google Translate's microphone is the browser's Web Speech API. The voice button only
+        /// says "on" or "off"; the recognizer itself says <em>why</em> it stopped — nobody spoke
+        /// (<c>no-speech</c>), the connection to Google failed (<c>network</c>), or it was cut off
+        /// in the middle of speech. Without that, an idle timeout and a session that broke while the
+        /// user was talking looked identical, and both were treated as the idle case.</para>
+        ///
+        /// <para>Read-only: listeners are added beside the page's own, nothing the page does is
+        /// changed, and nothing leaves the page. Registered before the page's scripts run, and kept
+        /// for every later load of the page.</para>
+        /// </summary>
+        private const string SpeechWatchScript = @"
+(function () {
+  if (window.__cloudictSpeech) return;
+  var s = window.__cloudictSpeech = { running: false, startedAt: 0, endedAt: 0, error: '', resultAt: 0, speaking: false, stopAt: 0 };
+  function watch(R) {
+    if (!R || !R.prototype || R.prototype.__cloudictWatched) return;
+    R.prototype.__cloudictWatched = true;
+    var start = R.prototype.start, stop = R.prototype.stop, abort = R.prototype.abort;
+    R.prototype.start = function () {
+      if (!this.__cloudictListening) {
+        this.__cloudictListening = true;
+        this.addEventListener('start', function () { s.running = true; s.startedAt = Date.now(); s.endedAt = 0; s.error = ''; s.speaking = false; s.resultAt = 0; s.stopAt = 0; });
+        this.addEventListener('speechstart', function () { s.speaking = true; });
+        this.addEventListener('speechend', function () { s.speaking = false; });
+        this.addEventListener('result', function () { s.resultAt = Date.now(); });
+        this.addEventListener('error', function (e) { s.error = String((e && e.error) || 'unknown'); });
+        this.addEventListener('end', function () { s.running = false; s.endedAt = Date.now(); });
+      }
+      return start.apply(this, arguments);
+    };
+    if (stop) R.prototype.stop = function () { s.stopAt = Date.now(); return stop.apply(this, arguments); };
+    if (abort) R.prototype.abort = function () { s.stopAt = Date.now(); return abort.apply(this, arguments); };
+  }
+  watch(window.webkitSpeechRecognition);
+  if (window.SpeechRecognition !== window.webkitSpeechRecognition) watch(window.SpeechRecognition);
+})();";
+
+        private void InstallSpeechWatch()
+        {
+            if (_driver is not ChromiumDriver chromium) return;
+            try
+            {
+                chromium.ExecuteCdpCommand("Page.addScriptToEvaluateOnNewDocument",
+                    new Dictionary<string, object> { ["source"] = SpeechWatchScript });
+            }
+            catch (Exception ex)
+            {
+                // Recovery then falls back on the button alone, exactly as before.
+                Log($"speech watch unavailable: {ex.GetType().Name}");
+            }
+        }
+
+        /// <summary>
+        /// Why the page's microphone went off by itself. Only meaningful once it has been seen off.
+        /// </summary>
+        public Task<PageStopKind> ClassifyPageStopAsync() => Task.Run(() =>
+        {
+            if (_sessionLost) return PageStopKind.Fault;
+            if (!IsBrowserOpen) return PageStopKind.Unknown;
+
+            var json = TryScriptValue(@"
+                var s = window.__cloudictSpeech;
+                if (!s) return '';
+                var c = {}; for (var k in s) c[k] = s[k];
+                c.now = Date.now();
+                return JSON.stringify(c);");
+
+            if (_sessionLost) return PageStopKind.Fault;
+            if (string.IsNullOrEmpty(json)) return PageStopKind.Unknown;
+
+            SpeechWatchState state;
+            try
+            {
+                var o = JObject.Parse(json);
+                state = new SpeechWatchState
+                {
+                    Running = (bool?)o["running"] ?? false,
+                    StartedAt = (long?)o["startedAt"] ?? 0,
+                    EndedAt = (long?)o["endedAt"] ?? 0,
+                    Error = (string)o["error"] ?? string.Empty,
+                    ResultAt = (long?)o["resultAt"] ?? 0,
+                    Speaking = (bool?)o["speaking"] ?? false,
+                    StopAt = (long?)o["stopAt"] ?? 0,
+                    Now = (long?)o["now"] ?? 0
+                };
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[GoogleTranslateEngine] speech state: {ex.Message}");
+                return PageStopKind.Unknown;
+            }
+
+            var kind = Classify(state, out var networkFailure);
+
+            // A session that heard speech, or simply ran its course, proves the page can work: the
+            // escalation below is for failures in a row only.
+            if (kind == PageStopKind.Idle || (state.ResultAt > state.StartedAt && state.StartedAt > 0 && !networkFailure))
+                Interlocked.Exchange(ref _networkFailures, 0);
+
+            // Each failed session counts once, however many times it is looked at.
+            if (networkFailure && state.EndedAt > 0 && Interlocked.Exchange(ref _countedEnd, state.EndedAt) != state.EndedAt)
+            {
+                var failures = Interlocked.Increment(ref _networkFailures);
+                Log($"recognition failed on the network or at once ({failures} in a row)");
+            }
+
+            if (kind != PageStopKind.Unknown)
+                Log($"page microphone went off: {kind} (error '{state.Error}', speaking {state.Speaking}, " +
+                    $"last result {(state.ResultAt > 0 ? (state.EndedAt - state.ResultAt) + " ms before the end" : "none")})");
+
+            return kind;
+        });
+
+        /// <summary>What the speech watch recorded about the page's last recognition session.</summary>
+        internal sealed class SpeechWatchState
+        {
+            public bool Running;
+            public long StartedAt, EndedAt, ResultAt, StopAt, Now;
+            public string Error = string.Empty;
+            public bool Speaking;
+        }
+
+        /// <summary>
+        /// A session that ended with a result this recently was cut off mid-speech, not left idle.
+        /// Google's own silence timeouts come at least eight seconds after the last word.
+        /// </summary>
+        internal const int CutOffWindowMs = 4000;
+
+        /// <summary>A session this short that heard nothing did not really start.</summary>
+        internal const int StillbornMs = 1500;
+
+        /// <summary>
+        /// Sorts a finished recognition session into idle or fault. Measured against the live page
+        /// (Chrome, December 2026): silence from the start ends with <c>no-speech</c> eight seconds
+        /// in; silence after speech ends cleanly about fourteen seconds after the last word. Both are
+        /// Google deciding nobody is talking — the case the "keep listening" switch is about. A
+        /// network error, a session that dies the moment it starts, or one that ends while words are
+        /// still arriving is a failure, and is recovered whatever that switch says.
+        /// </summary>
+        internal static PageStopKind Classify(SpeechWatchState s, out bool networkFailure)
+        {
+            networkFailure = false;
+            if (s == null || s.StartedAt == 0 || s.Running) return PageStopKind.Unknown;
+
+            var end = s.EndedAt > 0 ? s.EndedAt : s.Now;
+            var heardSomething = s.ResultAt >= s.StartedAt && s.ResultAt > 0;
+            var stoppedOnPurpose = s.StopAt >= s.StartedAt && s.StopAt > 0;
+
+            switch (s.Error)
+            {
+                case "no-speech":
+                    return PageStopKind.Idle;
+
+                case "network":
+                    networkFailure = true;
+                    return PageStopKind.Fault;
+
+                case "aborted":
+                    return stoppedOnPurpose ? PageStopKind.Idle : PageStopKind.Fault;
+
+                case "":
+                    break;
+
+                default:
+                    // audio-capture, not-allowed, service-not-allowed and anything new.
+                    return PageStopKind.Fault;
+            }
+
+            // Ended without an error. Someone pressed the button (in the helper window itself): that
+            // is a stop, not a failure.
+            if (stoppedOnPurpose) return PageStopKind.Idle;
+
+            if (!heardSomething && end - s.StartedAt < StillbornMs)
+            {
+                networkFailure = true;
+                return PageStopKind.Fault;
+            }
+
+            if (s.Speaking || (heardSomething && end - s.ResultAt < CutOffWindowMs))
+                return PageStopKind.Fault;
+
+            return PageStopKind.Idle;
+        }
+
+        /// <summary>
+        /// Google's consent cookie, preset so its "Before you continue" page never appears.
+        ///
+        /// <para>From a European address Google redirects every first visit to
+        /// <c>consent.google.com</c> until a choice is recorded in this cookie (measured: a 302 to the
+        /// consent page without it, the translator directly with it). The helper starts with a fresh
+        /// profile each time, so the question came back with every new browser — and since a VPN can
+        /// put the machine in Europe from one connection to the next, it seemed to come and go with
+        /// the IP address. <c>CAI</c> is the minimal recorded answer, the one widely used tools set
+        /// for the same purpose; it records a decision, not consent to anything more.</para>
+        /// </summary>
+        private void PresetConsentCookie()
+        {
+            if (_driver is not ChromiumDriver chromium) return;
+            try
+            {
+                chromium.ExecuteCdpCommand("Network.setCookie", new Dictionary<string, object>
+                {
+                    ["name"] = "SOCS",
+                    ["value"] = "CAI",
+                    ["domain"] = ".google.com",
+                    ["path"] = "/",
+                    ["secure"] = true,
+                    ["sameSite"] = "Lax",
+                    ["expires"] = DateTimeOffset.UtcNow.AddYears(1).ToUnixTimeSeconds()
+                });
+            }
+            catch (Exception ex)
+            {
+                Log($"could not preset the consent cookie: {ex.GetType().Name}");
+            }
+        }
+
+        private bool OnConsentPage() => HostStartsWith("consent.");
+
+        private bool OnTranslatePage() => HostStartsWith("translate.");
+
+        private bool HostStartsWith(string prefix)
+        {
+            try
+            {
+                var url = _driver?.Url;
+                return Uri.TryCreate(url, UriKind.Absolute, out var uri)
+                       && uri.Host.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception ex)
+            {
+                NoteFailure(ex);
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Gets past Google's consent page without the user: first by setting the cookie and going
+        /// straight back to the translator, then by submitting the page's own "Reject all" form. Two
+        /// different consent pages were seen during testing, so neither is relied on alone.
+        /// </summary>
+        private bool PassConsentPage()
+        {
+            Log("Google asked for cookie consent; answering it");
+
+            PresetConsentCookie();
+            _driver.Navigate().GoToUrl(BuildUrl());
+            if (!OnConsentPage()) return true;
+
+            // The variant with plain forms: "Reject all" is the one that sets set_eom=true. Language-
+            // independent, unlike the buttons' labels.
+            var submitted = TryScript(@"
+                var forms = document.forms;
+                for (var i = 0; i < forms.length; i++) {
+                    var f = forms[i];
+                    if (/\/save/.test(f.action || '') && f.querySelector('input[name=""set_eom""][value=""true""]')) { f.submit(); return true; }
+                }
+                return false;");
+
+            if (!submitted) return false;
+
+            var deadline = DateTime.UtcNow.AddSeconds(15);
+            while (DateTime.UtcNow < deadline)
+            {
+                Thread.Sleep(300);
+                if (!OnConsentPage() && OnTranslatePage()) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Puts the page in a state the microphone can work in before it is switched on: a new
+        /// browser if the old one is gone or keeps failing on the network, a fresh page if it is
+        /// stale or has been taken away from the translator. Does nothing, quickly, when all is well.
+        /// </summary>
+        private bool EnsureUsablePage()
+        {
+            if (_sessionLost || !DriverResponds())
+            {
+                Log("the helper browser no longer responds; opening a new one");
+                return RebuildBrowser();
+            }
+
+            var failures = Volatile.Read(ref _networkFailures);
+            if (failures >= 3)
+            {
+                Log("recognition kept failing on a reloaded page; opening a new browser");
+                Interlocked.Exchange(ref _networkFailures, 0);
+                return RebuildBrowser();
+            }
+
+            if (failures == 2 || _pageStale || !OnTranslatePage())
+                return ReloadPage();
+
+            return true;
+        }
+
+        private bool DriverResponds()
+        {
+            if (_driver == null) return false;
+            try
+            {
+                _ = _driver.Url;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                NoteFailure(ex);
+                return !_sessionLost;
+            }
+        }
+
+        /// <summary>Loads Google Translate again in the open browser.</summary>
+        private bool ReloadPage()
+        {
+            lock (_gate)
+            {
+                if (_driver == null || _sessionLost) return false;
+
+                Report("Main_St_ReloadingPage");
+                Log("reloading Google Translate");
+                _trafficBlocked = false;
+
+                try
+                {
+                    if (!LoadPageWithRetries(2)) return false;
+                    SetMicrophonePermission("granted");
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    NoteFailure(ex);
+                    Log($"reload failed: {ex.GetType().Name}");
+                    return false;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Closes whatever is left of the helper browser and opens a new one — what the user used
+        /// to do by hand from Cloudict's window, and the only cure once the browser has gone away.
+        /// </summary>
+        private bool RebuildBrowser()
+        {
+            lock (_gate)
+            {
+                Report("Main_St_RestartingBrowser");
+                CloseInternal();
+
+                if (!OpenBrowserCore(CancellationToken.None)) return false;
+
+                SetMicrophonePermission("granted");
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// While dictation runs: the helper's processes ahead of others, Wi-Fi scans paused, and the
+        /// page's own background requests held back (see <see cref="SetBackgroundTrafficBlocked"/>).
+        /// All of it undone when dictation stops. Governed by <see cref="AppSettings.PrioritizeSpeech"/>.
+        /// </summary>
+        private void ApplySpeechPriority(bool listening)
+        {
+            var wanted = listening && _settings()?.PrioritizeSpeech != false;
+
+            if (wanted) BoostHelperProcesses();
+            SetLowLatencyNetwork(wanted);
+            SetBackgroundTrafficBlocked(wanted);
+        }
+
+        private void BoostHelperProcesses()
+        {
+            if (_settings()?.PrioritizeSpeech == false) return;
+
+            var priority = Priority;
+            var service = _service;
+            if (priority == null || !priority.IsSupported || service == null) return;
+
+            try { priority.BoostProcessTree(service.ProcessId); }
+            catch (Exception ex) { Log($"could not raise the helper's priority: {ex.GetType().Name}"); }
+        }
+
+        private void SetLowLatencyNetwork(bool enabled)
+        {
+            var priority = Priority;
+            if (priority == null || !priority.IsSupported || _lowLatency == enabled) return;
+
+            try
+            {
+                priority.SetLowLatencyNetwork(enabled);
+                _lowLatency = enabled;
+            }
+            catch (Exception ex) { Log($"low-latency network: {ex.GetType().Name}"); }
+        }
+
+        /// <summary>
+        /// Requests the Google Translate page makes on its own while it is being dictated into, none
+        /// of which recognition needs.
+        ///
+        /// <para>Measured over 17 seconds of dictation: 14 translation requests (<c>MkEWBc</c>, one
+        /// for nearly every change of the recognised text), 26 follow-ups (<c>rPsWke</c>), and 33
+        /// telemetry beacons — around five requests a second, sharing the connection with the
+        /// recording being sent to Google. On a slow line they queue in front of it. Held back
+        /// while the microphone is on, the page's recognition carried on exactly as before (verified
+        /// against the live page); the translation simply catches up when dictation stops.</para>
+        /// </summary>
+        private static readonly string[] BackgroundTraffic =
+        {
+            "*rpcids=MkEWBc*",
+            "*rpcids=rPsWke*",
+            "*/TranslateWebserverUi/jserror*",
+            "*play.google.com/log*"
+        };
+
+        private void SetBackgroundTrafficBlocked(bool block)
+        {
+            if (_driver is not ChromiumDriver chromium || _sessionLost) return;
+            if (!block && !_trafficBlocked) return;
+
+            try
+            {
+                // Blocking only takes effect with the network domain on (verified: without it the
+                // requests went out regardless).
+                if (block && !_networkDomainEnabled)
+                {
+                    chromium.ExecuteCdpCommand("Network.enable", new Dictionary<string, object>());
+                    _networkDomainEnabled = true;
+                }
+
+                chromium.ExecuteCdpCommand("Network.setBlockedURLs", new Dictionary<string, object>
+                {
+                    ["urls"] = block ? BackgroundTraffic : Array.Empty<string>()
+                });
+                _trafficBlocked = block;
+            }
+            catch (Exception ex)
+            {
+                NoteFailure(ex);
+                Log($"could not {(block ? "hold back" : "release")} the page's background requests: {ex.GetType().Name}");
+            }
+        }
+
+        /// <summary>
+        /// The machine's network addresses changed — a reconnect, a VPN coming up or going down, a
+        /// different Wi-Fi.
+        ///
+        /// <para>A page left open across that is the one that failed the moment its microphone was
+        /// next switched on. While nobody is dictating it is now simply loaded again, a few seconds
+        /// after the network settles, so it is fresh before it is needed. During dictation it is left
+        /// alone: if recognition does break, the recovery above deals with it, and if it does not,
+        /// there is nothing to fix.</para>
+        /// </summary>
+        private void OnNetworkAddressChanged(object sender, EventArgs e)
+        {
+            if (_disposed) return;
+
+            try
+            {
+                // Changes come in bursts while an adapter reconnects; act once it has settled.
+                _networkSettle ??= new Timer(_ => RefreshAfterNetworkChange(), null, Timeout.Infinite, Timeout.Infinite);
+                _networkSettle.Change(TimeSpan.FromSeconds(4), Timeout.InfiniteTimeSpan);
+            }
+            catch (Exception ex) { Debug.WriteLine($"[GoogleTranslateEngine] network change: {ex.Message}"); }
+        }
+
+        private void RefreshAfterNetworkChange()
+        {
+            try
+            {
+                if (_disposed || !IsBrowserOpen) return;
+
+                var now = AddressFingerprint();
+                if (now == null || now == _pageAddresses) return;   // nothing that matters changed
+
+                Log("the network changed since the page was loaded");
+
+                if (IsListening) return;
+
+                // Never in the middle of a start, stop or reset; if one is running the page is
+                // marked and the next start reloads it.
+                _pageStale = true;
+                if (!_micLock.Wait(0)) return;
+                try
+                {
+                    if (IsListening || !IsBrowserOpen || !_pageStale) return;
+                    if (ReloadPage()) Report("Main_St_PageRefreshedAfterNetwork");
+                }
+                finally { _micLock.Release(); }
+            }
+            catch (Exception ex)
+            {
+                Log($"refresh after a network change failed: {ex.GetType().Name}");
+            }
+        }
+
+        /// <summary>The machine's own addresses, as one comparable string. Null if they cannot be read.</summary>
+        private static string AddressFingerprint()
+        {
+            try
+            {
+                var addresses = NetworkInterface.GetAllNetworkInterfaces()
+                    .Where(n => n.OperationalStatus == OperationalStatus.Up
+                                && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+                    .SelectMany(n => n.GetIPProperties().UnicastAddresses.Select(a => a.Address))
+                    .Where(a => !a.IsIPv6LinkLocal)
+                    .Select(a => a.ToString())
+                    .OrderBy(a => a, StringComparer.Ordinal);
+
+                return string.Join(",", addresses);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[GoogleTranslateEngine] addresses: {ex.Message}");
+                return null;
+            }
+        }
+
+        #endregion
+
         #region Scripting helpers
 
         private bool TryScript(string script)
@@ -1032,7 +1671,7 @@ namespace Cloudict.Speech
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[GoogleTranslateEngine] script failed: {ex.Message}");
+                NoteFailure(ex);
                 return false;
             }
         }
@@ -1045,9 +1684,41 @@ namespace Cloudict.Speech
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[GoogleTranslateEngine] script failed: {ex.Message}");
+                NoteFailure(ex);
                 return null;
             }
+        }
+
+        private void NoteFailure(Exception ex)
+        {
+            Debug.WriteLine($"[GoogleTranslateEngine] script failed: {ex.Message}");
+
+            if (!_sessionLost && _driver != null && IsSessionLost(ex))
+            {
+                _sessionLost = true;
+                Log($"the helper browser is gone ({ex.GetType().Name}); it will be reopened on the next start");
+            }
+        }
+
+        /// <summary>
+        /// True for the failures that mean the browser itself is gone, as opposed to a script that
+        /// merely failed on the page. Matched on ChromeDriver's own wording, which has been stable
+        /// for years, and on the driver no longer answering at all.
+        /// </summary>
+        internal static bool IsSessionLost(Exception ex)
+        {
+            if (ex is NoSuchWindowException) return true;
+            if (ex is not WebDriverException) return false;
+            if (ex is WebDriverTimeoutException) return false;
+            if (ex.InnerException is System.Net.Http.HttpRequestException) return true;
+
+            var message = ex.Message ?? string.Empty;
+            return new[]
+            {
+                "invalid session id", "chrome not reachable", "msedge not reachable", "disconnected",
+                "no such window", "target window already closed", "session deleted",
+                "unknown exception was encountered sending an HTTP request"
+            }.Any(m => message.IndexOf(m, StringComparison.OrdinalIgnoreCase) >= 0);
         }
 
         private bool TryClickAny(IEnumerable<string> xpaths)
@@ -1077,6 +1748,10 @@ namespace Cloudict.Speech
         {
             if (_disposed) return;
             _disposed = true;
+
+            try { NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged; }
+            catch (Exception ex) { Debug.WriteLine($"[GoogleTranslateEngine] network watch: {ex.Message}"); }
+            _networkSettle?.Dispose();
 
             lock (_gate) CloseInternal();
         }

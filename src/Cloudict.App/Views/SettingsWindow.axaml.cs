@@ -117,6 +117,7 @@ namespace Cloudict.App.Views
             ChkShowIndicator.IsChecked = _settings.ShowStatusIndicator;
             ChkOpenBrowserOnStartup.IsChecked = _settings.OpenBrowserOnStartup;
             ChkCheckForUpdates.IsChecked = _settings.CheckForUpdates;
+            ChkPrioritizeSpeech.IsChecked = _settings.PrioritizeSpeech;
 
             ChkShortcutEnabled.IsChecked = _settings.GlobalShortcutEnabled;
             ChkToggleCtrl.IsChecked = _settings.ShortcutCtrl;
@@ -350,6 +351,7 @@ namespace Cloudict.App.Views
             _settings.ShowStatusIndicator = ChkShowIndicator.IsChecked == true;
             _settings.OpenBrowserOnStartup = ChkOpenBrowserOnStartup.IsChecked == true;
             _settings.CheckForUpdates = ChkCheckForUpdates.IsChecked == true;
+            _settings.PrioritizeSpeech = ChkPrioritizeSpeech.IsChecked == true;
 
             // Live transfer belongs to the main window, which saves it the moment it is
             // toggled. Re-read it so a toggle made while this dialog was open is not

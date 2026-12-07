@@ -53,7 +53,8 @@ namespace Cloudict.Platform
                 KeyboardLayout = new WindowsKeyboardLayout(),
                 MicrophoneMonitor = new WindowsMicrophoneMonitor(),
                 AudioRouting = new WindowsAudioRouting(paths),
-                CaretContext = new WindowsCaretContext()
+                CaretContext = new WindowsCaretContext(),
+                SpeechPriority = new WindowsSpeechPriority()
             };
         }
 
@@ -81,7 +82,8 @@ namespace Cloudict.Platform
                 Notifier = new UnixNotifier(isMacOS: false),
                 AudioRouting = new Linux.LinuxAudioRouting(paths),
                 TrayPresence = null,
-                CaretContext = new NullCaretContext()
+                CaretContext = new NullCaretContext(),
+                SpeechPriority = new NullSpeechPriority()
             };
         }
 
@@ -112,7 +114,8 @@ namespace Cloudict.Platform
                 // Not written yet, so it reports itself unsupported rather than half-working.
                 AudioRouting = new NullAudioRouting(),
                 TrayPresence = null,
-                CaretContext = new NullCaretContext()
+                CaretContext = new NullCaretContext(),
+                SpeechPriority = new NullSpeechPriority()
             };
         }
 
@@ -129,6 +132,7 @@ namespace Cloudict.Platform
             public IAudioRouting AudioRouting { get; init; }
             public ITrayPresence TrayPresence { get; init; }
             public ICaretContext CaretContext { get; init; }
+            public ISpeechPriority SpeechPriority { get; init; }
 
             public PlatformCapabilities GetCapabilities()
             {

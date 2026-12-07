@@ -1,3 +1,43 @@
+# Cloudict 3.2.17 verification
+
+Date: 2026-12-07. Scope: recovery after network/IP changes, Google's consent page, broken or
+truncated recognition, and dictation priority. Measured from a European (Italy) address, Chrome 158.
+
+## What the live page does
+
+| Observation | Result |
+|---|---|
+| First load without a consent cookie | 302 to `consent.google.com` (two page variants seen) |
+| Load with `SOCS=CAI` preset | Translator directly, voice button present |
+| Speech recognition with all cookies deleted from a loaded page | Still works: consent gates page loads, not recognition |
+| Silence from the start | `no-speech` error 8 s after start; speech beginning before ~7.85 s is kept |
+| Silence after speech | Clean end ~14 s after the last result |
+| Page requests during 17 s of dictation | 14 translation (`MkEWBc`), 26 follow-up (`rPsWke`), ~33 telemetry |
+
+Speech was fed to the page's own recognizer as a WebAudio track (`SpeechRecognition.start(track)`),
+so nothing was spoken aloud; Chrome's fake-capture file did not reach the recognizer.
+
+## End to end, real engine and session against the live page
+
+| Scenario | Result |
+|---|---|
+| Open helper browser from a European address | No consent page; watch installed |
+| Dictation | Full text received; translation and telemetry requests blocked while listening, resumed after Stop |
+| Priority | Browser and driver processes AboveNormal (audio service included once the mic starts); Chrome's updater and the console host left alone |
+| Network error mid-dictation, keep-listening **off** | Recovered in ~2 s, no auto-stop, words kept |
+| Second failure in a row | Page reloaded, listening again in ~4 s |
+| Third failure in a row | New helper browser, old driver gone, listening again in ~4.5 s |
+| Helper Chrome killed while idle, then Start | New browser opened automatically, microphone on |
+| Page redirected to the consent screen, then Start | Page reloaded with the cookie, microphone on |
+| Page cut to three words mid-sentence | Detected; all 11 words Cloudict had read typed once, recognition restarted, no duplicates |
+| Network-address change while idle / while dictating | Idle page reloaded and dictation worked on it / page left untouched |
+
+The network-address change was triggered by invoking the engine's handler with a changed address
+record, not by switching a real adapter. The Wi-Fi media streaming call returns S_OK on this machine
+but it is on a wired connection, so its effect on Wi-Fi latency was not measured. The real IP-change
+symptom could not be reproduced here; the recovery is built from the measured failure modes above.
+Edge, macOS and Linux paths were compiled but not run. All 278 Core tests pass, 24 of them new.
+
 # Cloudict 3.2.16 verification
 
 Date: 2026-11-06. Scope: Windows upgrade shutdown, plus the verified microphone corrections below.

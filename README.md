@@ -62,6 +62,11 @@ for speech until you press Stop or turn this option off. With the option off, th
 to remain stopped; pending words are transferred once and you press Start to listen again.
 **Normal typing, text transfer, pause resets and long-dictation resets work the same in both modes.**
 Turning this option off while dictating does not stop dictation or cancel a normal reset in progress.
+The option is about Google stopping because **nobody spoke**. When recognition instead **breaks while
+you are dictating** — a network error, a session that dies the moment it starts, one cut off
+mid-sentence, or Google Translate throwing away words it had already shown — Cloudict keeps every word
+it has seen and restarts recognition at once, in both modes. If that keeps failing it loads the page
+afresh, then opens a new helper browser, and only after four failed recoveries stops and says so.
 The red **down-arrow** between Copy and Clear transfers pending words immediately.
 
 ### Back up settings and voice commands
@@ -113,6 +118,13 @@ not change the recognition language. Keyboard-layout switching is currently impl
 Cloudict offers these **18 dictation languages**. Recognition uses the selected browser's online
 speech service, so availability depends on that service and your connection. The interface itself
 is available in **English and Persian**.
+
+**Give dictation priority while it runs** (Settings → Speech Engine, under the helper browser; on by default) helps on slow or busy
+connections: while dictating, the helper browser runs ahead of other programs, Wi-Fi background scans
+pause on Windows, and the Google Translate page's own translation and tracking requests are held back
+so your voice has the connection to itself. Everything returns to normal when you press Stop. It
+cannot change how other programs use the network — Windows offers no per-application bandwidth
+priority without administrator rights.
 
 | | | |
 |---|---|---|
