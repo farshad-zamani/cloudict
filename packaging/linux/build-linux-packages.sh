@@ -27,6 +27,7 @@ chmod +x "$STAGE/opt/cloudict/Cloudict"
 
 # The bundled driver arrives from a zip, which carries no execute bit.
 find "$STAGE/opt/cloudict/Drivers" -name chromedriver -exec chmod +x {} \; 2>/dev/null || true
+chmod +x "$STAGE/opt/cloudict/engine/cloudict-asr"
 
 install -d "$STAGE/usr/bin"
 ln -sf /opt/cloudict/Cloudict "$STAGE/usr/bin/cloudict"
@@ -69,18 +70,19 @@ Priority: optional
 Architecture: amd64
 Maintainer: Farshad Zamani <farshad.z1992@gmail.com>
 Installed-Size: $SIZE_KB
-Depends: libx11-6, libxtst6, libice6, libsm6, libfontconfig1, libfreetype6, libexpat1, libpng16-16t64 | libpng16-16, zlib1g, libbz2-1.0, libstdc++6, ca-certificates, libicu76 | libicu74 | libicu72 | libicu71 | libicu70 | libicu67 | libicu66
+Depends: libx11-6, libxtst6, libice6, libsm6, libfontconfig1, libfreetype6, libexpat1, libpng16-16t64 | libpng16-16, zlib1g, libbz2-1.0, libstdc++6, ca-certificates, libasound2t64 | libasound2, libicu76 | libicu74 | libicu72 | libicu71 | libicu70 | libicu67 | libicu66
 Recommends: google-chrome-stable, ydotool
 Homepage: https://cloudtart.com
-Description: Free voice typing powered by Google's speech recognition
+Description: Free voice typing, offline or with Google's speech recognition
  Cloudict turns speech into text and types it into whatever application has
- focus. It drives the public Google Translate voice input through a helper
- Chrome window, so it needs no API key, no account and no local model.
+ focus: either on this computer, offline, with a downloaded language model, or
+ through the public Google Translate voice input in a helper Chrome window. No
+ API key and no account.
  .
- Chrome is required and is not installed automatically. On Wayland, typing into
- other applications additionally needs ydotool with its service enabled; on X11
- nothing further is needed. Run "cloudict --diagnose" to see what this system
- supports.
+ Chrome is needed only for Google Translate and is not installed automatically.
+ On Wayland, typing into other applications additionally needs ydotool with its
+ service enabled; on X11 nothing further is needed. Run "cloudict --diagnose" to
+ see what this system supports.
 EOF
 
   # ydotool is only a Recommends: X11 users need nothing extra, so a hard dependency would be wrong.
@@ -114,19 +116,20 @@ if command -v rpmbuild >/dev/null 2>&1; then
 Name:           cloudict
 Version:        $VERSION
 Release:        1
-Summary:        Free voice typing powered by Google's speech recognition
-License:        MIT
+Summary:        Free voice typing, offline or with Google's speech recognition
+License:        MIT AND GPL-3.0-or-later
 URL:            https://cloudtart.com
 BuildArch:      x86_64
-Requires:       libX11, libXtst, libICE, libSM, fontconfig, freetype, expat, libpng, zlib, libstdc++, ca-certificates, libicu
+Requires:       libX11, libXtst, libICE, libSM, fontconfig, freetype, expat, libpng, zlib, libstdc++, ca-certificates, libicu, alsa-lib
 Recommends:     google-chrome-stable
 AutoReqProv:    no
 
 %description
 Cloudict turns speech into text and types it into whatever application has
-focus, driving the public Google Translate voice input through a helper Chrome
-window. Chrome is required and is not installed automatically. On Wayland,
-typing into other applications additionally needs ydotool.
+focus, either on this computer, offline, or through the public Google Translate
+voice input in a helper Chrome window. Chrome is needed only for the latter and
+is not installed automatically. On Wayland, typing into other applications
+additionally needs ydotool.
 
 %install
 mkdir -p %{buildroot}

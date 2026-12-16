@@ -77,7 +77,8 @@ namespace Cloudict.Platform.Windows
             return name.Equals("chrome", StringComparison.OrdinalIgnoreCase)
                    || name.Equals("msedge", StringComparison.OrdinalIgnoreCase)
                    || name.Equals("chromedriver", StringComparison.OrdinalIgnoreCase)
-                   || name.Equals("msedgedriver", StringComparison.OrdinalIgnoreCase);
+                   || name.Equals("msedgedriver", StringComparison.OrdinalIgnoreCase)
+                   || name.Equals("cloudict-asr", StringComparison.OrdinalIgnoreCase);   // offline engine
         }
 
         /// <summary>The root and every process below it, by parent id, from one snapshot.</summary>

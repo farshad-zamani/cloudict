@@ -16,6 +16,54 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
 
 jobs:
+  # The offline speech engine, a separate native program (native/cloudict-asr).
+  engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-latest, ubuntu-22.04, macos-latest ]
+
+    runs-on: ${{ matrix.os }}
+    env:
+      RUSTFLAGS: -D warnings
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    defaults:
+      run:
+        working-directory: native/cloudict-asr
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install ALSA headers
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libasound2-dev pkg-config
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Test
+        run: cargo test --release --locked
+
+      # The Intel Mac package is cross-built on Apple Silicon.
+      - name: Build for Intel Macs
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add x86_64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+
+      # The whole path, with a real model: download it, synthesize speech, and expect the words back.
+      - name: Recognize speech
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./smoke-test.ps1 -Engine target/release/cloudict-asr.exe
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: engine-${{ runner.os }}
+          path: |
+            native/cloudict-asr/target/release/cloudict-asr
+            native/cloudict-asr/target/release/cloudict-asr.exe
+            native/cloudict-asr/Cargo.lock
+
   build:
     strategy:
       fail-fast: false
@@ -30,13 +78,14 @@ jobs:
 
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
+      # Warnings fail the build, so the project stays free of them.
       - name: Build
-        run: dotnet build src/Cloudict.sln -c Release
+        run: dotnet build src/Cloudict.sln -c Release -warnaserror
 
       - name: Test
         run: dotnet test src/Cloudict.Core.Tests/Cloudict.Core.Tests.csproj -c Release --no-build

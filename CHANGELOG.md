@@ -8,6 +8,16 @@ project aims to follow [Semantic Versioning](https://semver.org/).
 > over a long period before being published as free, open-source software. The entries below
 > document the public releases.
 
+## [3.3.55] – 2026-12-16
+
+### Added
+- AI voice typing that works offline: speech recognition on your own computer, with automatic
+  punctuation and voice commands, in all 18 dictation languages — no browser, no Google Translate,
+  and no internet after a one-time model download. Choose it in Settings → Speech Engine.
+
+### Fixed
+- Bug fixes and improvements.
+
 ## [3.2.17] – 2026-12-07
 
 ### Fixed

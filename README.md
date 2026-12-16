@@ -1,9 +1,9 @@
 # Cloudict
 
-> Free, open-source **voice typing for Windows, Linux and macOS**, powered by **Google's speech
-> recognition** (through the Google Translate website) — so you can type by voice into *any* app,
-> **for free**, in **many of the world's languages**, with a built-in voice-command system and a
-> bilingual (English / Persian) interface.
+> Free, open-source **AI voice typing for Windows, Linux and macOS** — just speak, and it types into
+> *any* app. With **AI that runs on your own computer, even offline**, or with **Google's speech
+> recognition**. Automatic punctuation, voice commands that press keys for you, **18 languages**, and
+> a bilingual (English / Persian) interface.
 
 <p align="center">
   <em>Built by <a href="https://cloudtart.com">Farshad Zamani · cloudtart.com</a></em>
@@ -16,18 +16,37 @@ English | [فارسی](README.fa.md)
 ## What it does
 
 Cloudict turns your speech into text and types it directly into whatever app is in focus —
-your editor, browser, chat, Word, anywhere. Think of it as **Google's voice typing (like
-Gboard on Android), but for any desktop app**: it uses **Google's speech recognition — among
-the most accurate available — completely free**, by automating the **Google Translate** web
-page through a Chrome session. No paid API, no account, and no local model.
+your editor, browser, chat, Word, anywhere. Choose how it hears you:
+
+- 🤖 **On-device AI (offline)** — speech recognition that runs on your own computer: no internet,
+  no browser, no account, and your voice never leaves your machine.
+- 🌐 **Google Translate** — Google's speech recognition, among the most accurate available,
+  completely free, through a helper browser window.
+
+No paid API either way.
+
+## 🤖 AI voice typing, offline
+
+- **Speak and it types** — into any app, with the text shown live as you talk. Smooth and natural,
+  much like voice-to-text in Telegram.
+- **Smart punctuation** — the AI adds periods, commas and question marks by itself; turn it off if
+  you prefer to say them.
+- **Voice commands** — say a word to insert a mark or a ready-made text, press Enter, Tab or any
+  shortcut, delete words, or switch the keyboard language.
+- **Private and offline** — download your language once (about 30–40 MB) and dictate without any
+  connection.
+- **Nothing gets lost** — keep talking through pauses; every word is heard and typed.
+
+**Get started:** *Settings → Speech Engine → AI on this computer* → choose your typing language →
+**Download** → press the green button. Words are typed once they are settled, a few seconds behind
+your voice. Powered by the open-source [TinyASR](https://github.com/dkaraush/tinyasr) engine.
 
 It also includes a **voice-command** system: say a keyword to insert punctuation, press a
 key or shortcut (Enter, Tab, Ctrl+Alt+S, …), or switch the keyboard language.
 
-> ℹ️ **How recognition works (and its trade-off):** recognition relies on the public
-> Google Translate web UI driven via Selenium. It's free and needs no API key, but it can
-> break if Google changes that page. The selectors are editable in *Settings → Google
-> Translate Settings*. Moving to a dedicated engine (e.g. Whisper) is on the roadmap.
+> ℹ️ **About the Google Translate engine:** it relies on the public Google Translate web page. It's
+> free and needs no API key, but it can break if Google changes that page. The selectors are
+> editable in *Settings → Google Translate Settings*. The offline engine does not depend on it.
 
 ## Features
 
@@ -36,6 +55,7 @@ key or shortcut (Enter, Tab, Ctrl+Alt+S, …), or switch the keyboard language.
 - 🖥️ **Windows, Linux and macOS** — one application, one interface, three systems.
 - 🌍 **18 dictation languages** — pick your speech/typing language from Settings
   (English, Persian, Arabic, French, German, Spanish, Russian, Hindi, Chinese, and more).
+- 🤖 **On-device AI** — offline recognition with automatic punctuation.
 - 🌐 **Bilingual UI** — English by default, Persian selectable (and easy to add more
   languages). Full RTL/LTR support.
 - ⌨️ **Global hotkeys** — `Ctrl+Alt+A` to start, `Ctrl+Alt+S` to stop (configurable).
@@ -44,7 +64,7 @@ key or shortcut (Enter, Tab, Ctrl+Alt+S, …), or switch the keyboard language.
 - 🎙️ **Optional continuous listening** — keep Google Translate listening automatically, or restart it yourself.
 - 💾 **Portable settings** — export/import the complete configuration or voice commands separately.
 - 🛠️ **Tunable** — adjust transfer delays and Google Translate selectors from Settings.
-- 🔌 **Bundled browser driver** — every package includes a driver; speech recognition requires internet.
+- 🔌 **Bundled browser driver** — every package includes a driver for the Google Translate engine.
 - 🔔 **Tells you about new versions** — a notice in the window when a release is out, with a
   direct download for your system. It only reports and links; it never installs anything by
   itself, and it can be switched off in Settings.
@@ -115,9 +135,9 @@ not change the recognition language. Keyboard-layout switching is currently impl
 
 ### Pick your language and helper browser
 
-Cloudict offers these **18 dictation languages**. Recognition uses the selected browser's online
-speech service, so availability depends on that service and your connection. The interface itself
-is available in **English and Persian**.
+Cloudict offers these **18 dictation languages**, with either engine. Google Translate recognition
+uses the selected browser's online speech service, so it depends on that service and your
+connection. The interface itself is available in **English and Persian**.
 
 **Give dictation priority while it runs** (Settings → Speech Engine, under the helper browser; on by default) helps on slow or busy
 connections: while dictating, the helper browser runs ahead of other programs, Wi-Fi background scans
@@ -153,8 +173,9 @@ and [interface review](docs/UI-REVIEW.md).
 
 ## Requirements
 
-- **A helper browser — usually nothing to install.** Cloudict opens Google Translate in a browser
-  window it controls. With the default *Automatic* setting it uses, in order:
+- **For Google Translate, a helper browser — usually nothing to install.** Cloudict opens Google
+  Translate in a browser window it controls (the offline engine needs none). With the default
+  *Automatic* setting it uses, in order:
   1. **Google Chrome**, if installed;
   2. **Microsoft Edge** (on every Windows 10/11 machine), if a quick check shows its speech
      recognition works on your network — Edge sends audio to Microsoft's speech service rather
@@ -283,8 +304,8 @@ were typing in.
 ## Usage
 
 1. Launch Cloudict.
-2. Click **Open helper browser** to open Google Translate, then press the green button (or
-   `Ctrl+Alt+A`) to start listening.
+2. With Google Translate, click **Open helper browser**; offline, download your language model the
+   first time. Then press the green button (or `Ctrl+Alt+A`) to start listening.
 3. Speak — your words are typed into the app that has focus.
 4. Manage delays, shortcuts and voice commands in **Settings**.
 
@@ -307,9 +328,10 @@ restart. English is the default and the fallback for any untranslated text.
 
 ## Tips for best results
 
-- **Don't minimize the helper browser window.** Keep it open; you may place other windows **on top
-  of** it, but minimizing it stops recognition.
-- **Tune the delays to your setup.** Cloudict works *through* the live Google Translate page,
+- **Don't minimize the helper browser window** (Google Translate engine). Keep it open; you may
+  place other windows **on top of** it, but minimizing it stops recognition.
+- **Offline, a good microphone matters:** speak close to it in a quiet room.
+- **Tune the delays to your setup.** With Google Translate, Cloudict works *through* the live page,
   which keeps revising each word as you speak, so a few timing delays keep the two in sync. The
   defaults suit most people; adjust them in **Settings → Text Transfer Delays** until typing stays
   in step with your voice.
@@ -339,12 +361,14 @@ needs a driver download at all.
 
 ## Build from source
 
-Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
+Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), and for the offline
+engine [Rust](https://rustup.rs) (on Linux also `libasound2-dev`).
 
 ```bash
 git clone https://github.com/farshad-zamani/cloudict.git
 cd cloudict
 
+cargo build --release --manifest-path native/cloudict-asr/Cargo.toml   # offline engine
 dotnet run --project src/Cloudict.App          # run
 dotnet test src/Cloudict.Core.Tests            # tests
 ```
@@ -389,6 +413,7 @@ src/
 ├─ Cloudict.Platform/   every OS call, behind interfaces, chosen at runtime
 ├─ Cloudict.App/        the Avalonia interface
 └─ Cloudict.Core.Tests/ tests for Core
+native/cloudict-asr/    the offline speech engine (GPL-3.0)
 packaging/              windows · linux · macos
 ```
 
@@ -398,8 +423,7 @@ platform-specific assumption from leaking back in unnoticed. See
 
 ## Roadmap
 
-- Replace Google-Translate automation with a dedicated STT engine (Whisper / cloud STT)
-  for accuracy, offline use, and **any-language dictation worldwide**.
+- More offline languages in the dictation list.
 - More UI languages (contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md)).
 - Signed and notarised macOS builds.
 
@@ -413,6 +437,12 @@ Issues and pull requests are welcome — including new translations. See
 Created by **Farshad Zamani** — [cloudtart.com](https://cloudtart.com).
 Available for website design and software projects worldwide.
 
+Offline recognition uses [TinyASR](https://github.com/dkaraush/tinyasr) and its language models
+(GPL-3.0; trained mainly on [YODAS](https://huggingface.co/datasets/espnet/yodas3), CC BY 3.0) and
+[Silero VAD](https://github.com/snakers4/silero-vad) (MIT).
+
 ## License
 
-Released under the [MIT License](LICENSE) — free to use, modify, and distribute.
+Released under the [MIT License](LICENSE) — free to use, modify, and distribute. The offline speech
+engine in [`native/cloudict-asr`](native/cloudict-asr), a separate program shipped with Cloudict, is
+licensed under [GPL-3.0-or-later](native/cloudict-asr/LICENSE).

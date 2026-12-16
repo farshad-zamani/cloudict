@@ -1,9 +1,11 @@
 using System;
 using System.Diagnostics;
+using System.IO;
 using Cloudict.Abstractions;
 using Cloudict.Platform;
 using Cloudict.Services;
 using Cloudict.Speech;
+using Cloudict.Speech.Offline;
 
 namespace Cloudict.App
 {
@@ -23,6 +25,13 @@ namespace Cloudict.App
         public static IPlatformServices Platform { get; private set; }
         public static SettingsManager Settings { get; private set; }
         public static BrowserProvisioner Browser { get; private set; }
+
+        /// <summary>The offline engine's language models.</summary>
+        public static OfflineModelStore SpeechModels { get; private set; }
+
+        /// <summary>The offline recognition helper, shipped beside the application.</summary>
+        public static string SpeechEnginePath => Path.Combine(AppContext.BaseDirectory, "engine",
+            OperatingSystem.IsWindows() ? "cloudict-asr.exe" : "cloudict-asr");
 
         /// <summary>What this platform can and cannot do, for the UI to explain.</summary>
         public static PlatformCapabilities Capabilities { get; private set; }
@@ -48,6 +57,7 @@ namespace Cloudict.App
                 Settings.UserMessage += (s, e) => UserMessage?.Invoke(s, e);
 
                 Browser = new BrowserProvisioner(Platform.Paths, Platform.Info, Platform.BrowserLocator);
+                SpeechModels = new OfflineModelStore(Path.Combine(Platform.Paths.DataDirectory, "speech-models"));
                 Capabilities = Platform.GetCapabilities();
 
                 _initialized = true;

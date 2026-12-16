@@ -7,13 +7,12 @@ namespace Cloudict.Speech
     /// <summary>
     /// What <see cref="DictationSession"/> needs from a speech engine.
     ///
-    /// <para>There is one implementation, <see cref="GoogleTranslateEngine"/>, and this exists for a
-    /// narrower reason than swapping engines: the session's timing rules are the most delicate code
-    /// in Cloudict and the hardest to reason about from the outside. Behind an interface they can be
-    /// exercised against a page that misbehaves on demand — one that refuses to clear its text box,
-    /// or hands back the phrase it was just told to forget — which is exactly the behaviour that
-    /// produced the worst bug the app has had, and not something a live Google Translate can be
-    /// asked to reproduce.</para>
+    /// <para>Two implement it: <see cref="GoogleTranslateEngine"/>, and
+    /// <see cref="Offline.OfflineSpeechEngine"/> on this computer. The interface also lets the
+    /// session's timing rules — the most delicate code in Cloudict — be exercised against a page
+    /// that misbehaves on demand: one that refuses to clear its text box, or hands back the phrase
+    /// it was just told to forget, which is exactly the behaviour that produced the worst bug the
+    /// app has had, and not something a live Google Translate can be asked to reproduce.</para>
     /// </summary>
     public interface ISpeechEngine
     {
@@ -35,6 +34,12 @@ namespace Cloudict.Speech
         /// that existed before this was asked at all.
         /// </summary>
         Task<PageStopKind> ClassifyPageStopAsync() => Task.FromResult(PageStopKind.Unknown);
+
+        /// <summary>What to tell the user when recognition keeps breaking and the session gives up.</summary>
+        string RecognitionUnreachableKey => "Main_St_RecognitionUnreachable";
+
+        /// <summary>What to tell the user when the microphone cannot be restarted; null for the usual message.</summary>
+        string MicrophoneLostKey => null;
 
         /// <summary>The text the page is currently showing, or empty.</summary>
         Task<string> ReadRecognizedTextAsync();

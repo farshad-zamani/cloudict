@@ -15,7 +15,6 @@
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <InvariantGlobalization>false</InvariantGlobalization>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
-    <NoWarn>CS8632;AVLN2000</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
@@ -25,6 +24,10 @@
     <PackageReference Include="Avalonia.Fonts.Inter" Version="11.2.3" />
     <PackageReference Include="Avalonia.Controls.DataGrid" Version="11.2.3" />
     <PackageReference Include="Selenium.WebDriver" Version="4.31.0" />
+    <!-- Avalonia 11.2.3 asks for 0.20.0, which has a known vulnerability (GHSA-xrw6-gwf8-vvr9).
+         0.21.3 is the patched release; every member Avalonia calls is unchanged in it. Drop this
+         once Avalonia is upgraded past 11.3.16, which asks for 0.21.3 itself. -->
+    <PackageReference Include="Tmds.DBus.Protocol" Version="0.21.3" />
   </ItemGroup>
 
   <ItemGroup>
@@ -42,6 +45,33 @@
        network behind the user's back. Dropping them keeps that promise visible in the package. -->
   <Target Name="RemoveSeleniumManager" AfterTargets="Publish">
     <RemoveDir Directories="$(PublishDir)selenium-manager" />
+  </Target>
+
+  <!-- The offline speech engine: a separate, GPL-licensed program built from native/cloudict-asr
+       with cargo, shipped in engine/ beside the app. Release builds pass RequireOfflineEngine, so
+       a missing engine stops the build instead of shipping without it. -->
+  <PropertyGroup>
+    <_EngineTriple Condition="'$(RuntimeIdentifier)' == 'win-x64'">x86_64-pc-windows-msvc</_EngineTriple>
+    <_EngineTriple Condition="'$(RuntimeIdentifier)' == 'linux-x64'">x86_64-unknown-linux-gnu</_EngineTriple>
+    <_EngineTriple Condition="'$(RuntimeIdentifier)' == 'osx-x64'">x86_64-apple-darwin</_EngineTriple>
+    <_EngineTriple Condition="'$(RuntimeIdentifier)' == 'osx-arm64'">aarch64-apple-darwin</_EngineTriple>
+    <_EngineName>cloudict-asr</_EngineName>
+    <_EngineName Condition="'$(RuntimeIdentifier)' == 'win-x64' OR ('$(RuntimeIdentifier)' == '' AND $([MSBuild]::IsOSPlatform('Windows')))">cloudict-asr.exe</_EngineName>
+    <_EngineSource>$(MSBuildThisFileDirectory)../../native/cloudict-asr</_EngineSource>
+    <OfflineEngine Condition="'$(OfflineEngine)' == '' AND '$(_EngineTriple)' != '' AND Exists('$(_EngineSource)/target/$(_EngineTriple)/release/$(_EngineName)')">$(_EngineSource)/target/$(_EngineTriple)/release/$(_EngineName)</OfflineEngine>
+    <!-- A plain "cargo build -r", for the machine being built on. -->
+    <OfflineEngine Condition="'$(OfflineEngine)' == '' AND ('$(RuntimeIdentifier)' == '' OR ('$(RuntimeIdentifier)' == 'win-x64' AND $([MSBuild]::IsOSPlatform('Windows'))) OR ('$(RuntimeIdentifier)' == 'linux-x64' AND $([MSBuild]::IsOSPlatform('Linux'))))">$(_EngineSource)/target/release/$(_EngineName)</OfflineEngine>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(OfflineEngine)' != '' AND Exists('$(OfflineEngine)')">
+    <Content Include="$(OfflineEngine)" Link="engine/$(_EngineName)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(_EngineSource)/LICENSE" Link="engine/LICENSE" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(_EngineSource)/README.md" Link="engine/README.md" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Target Name="CheckOfflineEngine" BeforeTargets="PrepareForPublish"
+          Condition="'$(RequireOfflineEngine)' == 'true' AND !Exists('$(OfflineEngine)')">
+    <Error Text="The offline engine is missing. Build it first: cargo build --release --target $(_EngineTriple) in native/cloudict-asr." />
   </Target>
 
   <!-- ChromeDriver ships beside the app so the first run never needs the network.

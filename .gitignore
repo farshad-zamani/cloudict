@@ -36,3 +36,6 @@ Thumbs.db
 # ---- Packaging output ----
 dist/
 _avalonia/
+
+# ---- Native engine build ----
+native/*/target/

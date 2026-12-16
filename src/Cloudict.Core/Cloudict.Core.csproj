@@ -11,7 +11,6 @@
     <RootNamespace>Cloudict</RootNamespace>
     <AssemblyName>Cloudict.Core</AssemblyName>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
-    <NoWarn>CS8632</NoWarn>
     <!-- No <UseWPF>, no <RuntimeIdentifier>: keeping this project framework-free is enforced by
          the fact that it simply cannot reference System.Windows.* here. -->
   </PropertyGroup>

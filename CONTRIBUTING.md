@@ -6,50 +6,55 @@ all kinds are welcome — bug reports, fixes, features, and especially **new UI 
 ## Getting started
 
 ### Prerequisites
-- Windows 10/11 (x64)
-- [.NET 7 SDK](https://dotnet.microsoft.com/download/dotnet/7.0)
-- Google Chrome installed (the app drives Google Translate through it)
+- Windows 10/11, a current Linux distribution or macOS 11+
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
+- For the offline speech engine, [Rust](https://rustup.rs) (on Linux also `libasound2-dev`)
+- Google Chrome, for the Google Translate engine
 
 ### Build & run
 ```bash
 # from the repository root
-dotnet build src/Cloudict/Cloudict.csproj -c Debug
-dotnet run  --project src/Cloudict/Cloudict.csproj
+cargo build --release --manifest-path native/cloudict-asr/Cargo.toml   # offline engine
+dotnet build src/Cloudict.sln
+dotnet run  --project src/Cloudict.App
+dotnet test src/Cloudict.Core.Tests
 ```
-The app requests administrator rights at startup (needed for global hotkeys and to send
-keystrokes to other apps), so accept the UAC prompt.
 
-To produce a single self-contained executable, see [scripts/publish.bat](scripts/publish.bat).
+Packages for every system are built by the [release workflow](.github/workflows/release.yml).
 
 ## Project layout
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for a full map. In short:
 ```
-src/Cloudict/
-├─ Views/         WPF windows (XAML + code-behind)
-├─ Services/      app logic (speech transfer, voice commands, settings, shortcuts)
-├─ Models/        data models (AppSettings, VoiceCommand)
-├─ Localization/  LocalizationManager + per-language string dictionaries
-└─ Assets/        icon and fonts
+src/
+├─ Cloudict.Core/       application logic — no UI framework, no OS calls
+├─ Cloudict.Platform/   every OS call, behind interfaces
+├─ Cloudict.App/        the Avalonia interface
+└─ Cloudict.Core.Tests/ tests for Core
+native/cloudict-asr/    the offline speech engine (GPL-3.0-or-later)
+packaging/              windows · linux · macos
 ```
 
 ## Adding a new UI language
 
-The UI is fully data-driven from resource dictionaries — no code changes are needed to
-add a language:
+The UI strings are plain JSON files — adding a language takes three small steps:
 
-1. Copy `src/Cloudict/Localization/Strings/Strings.en.xaml` to
-   `Strings.<code>.xaml` (e.g. `Strings.de.xaml` for German) and translate every
-   `<s:String>` value. **Keep the `x:Key` attributes unchanged.**
-2. Register the code in `src/Cloudict/Localization/LocalizationManager.cs`:
-   add it to `SupportedLanguages` (and to `RightToLeftLanguages` if the script is RTL).
-3. Add a `<ComboBoxItem Tag="<code>" .../>` entry to the language selector in
-   `src/Cloudict/Views/SettingsWindow.xaml`.
+1. Copy `src/Cloudict.Core/Localization/Strings/Strings.en.json` to `Strings.<code>.json`
+   (for example `Strings.de.json`) and translate every value. **Keep the keys unchanged.**
+   Add it as an `EmbeddedResource` in `src/Cloudict.Core/Cloudict.Core.csproj`, like the others.
+2. Register the code in `src/Cloudict.Core/Localization/LocalizationManager.cs`:
+   `SupportedLanguages` (and `RightToLeftLanguages` for a right-to-left script).
+3. Add it to the interface-language list in `src/Cloudict.App/Views/SettingsWindow.axaml.cs`.
 
 English (`en`) is the default and fallback language: any key missing from a translation
 automatically falls back to its English text.
 
 ## Coding guidelines
 - Match the style of the surrounding code.
-- Keep user-facing strings in the resource dictionaries (use `{DynamicResource Key}` in
-  XAML and `Loc.Get("Key")` in code-behind) — don't hard-code UI text.
-- Build cleanly (`dotnet build`) before opening a pull request.
+- Keep user-facing strings in the string files (use `{loc:Tr Key}` in XAML and `Loc.Get("Key")`
+  in code) — don't hard-code UI text.
+- Builds must be free of warnings and errors (CI builds with warnings treated as errors), and the
+  tests must pass.
+
+## Licenses
+Cloudict is MIT. The code in `native/cloudict-asr/` is GPL-3.0-or-later, as the engine it uses
+(tinyasr) is; contributions there are accepted under that license.

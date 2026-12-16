@@ -19,10 +19,13 @@ namespace Cloudict
 
         // Speech Engine - موتور تبدیل گفتار
         /// <summary>
-        /// Selected speech-to-text engine. Currently only "GoogleTranslate" is active;
-        /// other engines (GoogleApi, Whisper, …) are reserved for future use.
+        /// Selected speech-to-text engine: "GoogleTranslate" (the helper browser) or "Offline"
+        /// (on this computer). See <see cref="Speech.SpeechEngines"/>.
         /// </summary>
         public string SpeechEngine { get; set; } = "GoogleTranslate";
+
+        /// <summary>Whether the offline recognizer's punctuation is kept, as Telegram keeps it.</summary>
+        public bool OfflinePunctuation { get; set; } = true;
 
         /// <summary>
         /// The language the user dictates in (BCP-47-ish code, e.g. "fa", "en", "ar").

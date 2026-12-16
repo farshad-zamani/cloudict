@@ -31,6 +31,9 @@ namespace Cloudict.App.Views
         /// <summary>True when the user saved; the caller reloads settings only then.</summary>
         public bool Saved { get; private set; }
 
+        /// <summary>For the XAML loader; the application passes its command manager.</summary>
+        public SettingsWindow() : this(null) { }
+
         public SettingsWindow(VoiceCommandManager commandManager)
         {
             InitializeComponent();
@@ -64,16 +67,7 @@ namespace Cloudict.App.Views
 
         private void PopulateLanguages()
         {
-            // Dictation languages, shown in their own script so they are recognizable.
-            var typing = new (string Code, string Label)[]
-            {
-                ("en", "English"), ("fa", "فارسی — Persian"), ("ar", "العربية — Arabic"),
-                ("fr", "Français — French"), ("de", "Deutsch — German"), ("es", "Español — Spanish"),
-                ("it", "Italiano — Italian"), ("pt", "Português — Portuguese"), ("ru", "Русский — Russian"),
-                ("tr", "Türkçe — Turkish"), ("nl", "Nederlands — Dutch"), ("pl", "Polski — Polish"),
-                ("uk", "Українська — Ukrainian"), ("sv", "Svenska — Swedish"), ("hi", "हिन्दी — Hindi"),
-                ("zh", "中文 — Chinese"), ("ja", "日本語 — Japanese"), ("ko", "한국어 — Korean"),
-            };
+            var typing = DictationLanguages.All;
 
             CmbTypingLanguage.ItemsSource = typing.Select(t => t.Label).ToList();
             CmbTypingLanguage.Tag = typing.Select(t => t.Code).ToList();
@@ -100,6 +94,9 @@ namespace Cloudict.App.Views
             // settings being populated — under the old language — and carry them across a reset.
             _commandLanguage = null;
 
+            RbOffline.IsChecked = Cloudict.Speech.SpeechEngines.IsOffline(_settings.SpeechEngine);
+            RbGoogleTranslate.IsChecked = RbOffline.IsChecked != true;
+            ChkOfflinePunctuation.IsChecked = _settings.OfflinePunctuation;
             SelectByCode(CmbTypingLanguage, _settings.TypingLanguage, "en");
             SelectByCode(CmbUiLanguage, _settings.UILanguage, "en");
             SelectByCode(CmbHelperBrowser, Cloudict.Speech.HelperBrowsers.Normalise(_settings.HelperBrowser), Cloudict.Speech.HelperBrowsers.Auto);
@@ -127,7 +124,28 @@ namespace Cloudict.App.Views
             ChkStopAlt.IsChecked = _settings.StopShortcutAlt;
             TxtStopKey.Text = _settings.StopShortcutKey;
 
+            ReflectEngine();
             ReloadCommands();
+        }
+
+        private void OnEngineChanged(object sender, RoutedEventArgs e) => ReflectEngine();
+
+        /// <summary>Shows what belongs to the chosen engine: its model, or its browser.</summary>
+        private void ReflectEngine()
+        {
+            if (CardOffline == null || CardBrowser == null) return;     // still loading
+
+            var offline = RbOffline.IsChecked == true;
+            CardOffline.IsVisible = offline;
+            CardBrowser.IsVisible = !offline;
+            TxtPriorityHint.Text = Loc.Get(offline
+                ? "Settings_PrioritizeSpeechHintOffline" : "Settings_PrioritizeSpeechHint");
+
+            if (offline)
+            {
+                ModelPanel.CanDelete = true;
+                ModelPanel.Show(AppServices.SpeechModels, SelectedCode(CmbTypingLanguage, "en"));
+            }
         }
 
         private static void SelectByCode(ComboBox combo, string code, string fallback)
@@ -185,6 +203,7 @@ namespace Cloudict.App.Views
         /// </summary>
         private void OnTypingLanguageChanged(object sender, SelectionChangedEventArgs e)
         {
+            ReflectEngine();                          // the offline model follows the language
             if (_commandLanguage == null) return;     // still populating the window
 
             var chosen = SelectedCode(CmbTypingLanguage, "en");
@@ -334,6 +353,9 @@ namespace Cloudict.App.Views
 
         private void CollectEdits()
         {
+            _settings.SpeechEngine = RbOffline.IsChecked == true
+                ? Cloudict.Speech.SpeechEngines.Offline : Cloudict.Speech.SpeechEngines.GoogleTranslate;
+            _settings.OfflinePunctuation = ChkOfflinePunctuation.IsChecked == true;
             _settings.TypingLanguage = SelectedCode(CmbTypingLanguage, "en");
             _settings.UILanguage = SelectedCode(CmbUiLanguage, "en");
             _settings.HelperBrowser = SelectedCode(CmbHelperBrowser, Cloudict.Speech.HelperBrowsers.Auto);

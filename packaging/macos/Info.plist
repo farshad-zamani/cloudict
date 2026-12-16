@@ -15,8 +15,9 @@
 
   <!--
     Usage descriptions. macOS shows these verbatim in its permission prompts, and an app that asks
-    without explaining tends to be refused. Cloudict itself never opens the microphone (the helper
-    Chrome window does), but the bundle is what the system attributes the request to.
+    without explaining tends to be refused. The microphone is opened by the offline engine
+    (engine/cloudict-asr) or by the helper Chrome window; either way the bundle is what the system
+    attributes the request to.
   -->
   <key>NSMicrophoneUsageDescription</key>
   <string>Cloudict uses the microphone to turn your speech into text.</string>

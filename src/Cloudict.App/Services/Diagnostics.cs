@@ -1,5 +1,7 @@
 using System;
 using System.Diagnostics;
+using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using Cloudict.Platform;
@@ -42,6 +44,29 @@ namespace Cloudict.App.Services
             }
         }
 
+        /// <summary>Whether the offline recognition helper is here and runs.</summary>
+        private static string DescribeOfflineEngine()
+        {
+            var path = AppServices.SpeechEnginePath;
+            if (!File.Exists(path)) return "not included in this build";
+
+            try
+            {
+                using var process = Process.Start(new ProcessStartInfo(path, "--version")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true
+                });
+                var version = process.StandardOutput.ReadToEnd().Trim();
+                return process.WaitForExit(5000) && process.ExitCode == 0 ? version : "does not run";
+            }
+            catch (Exception ex)
+            {
+                return $"does not run: {ex.Message}";
+            }
+        }
+
         public static string Describe()
         {
             var report = new StringBuilder();
@@ -74,6 +99,15 @@ namespace Cloudict.App.Services
                 report.AppendLine($"  config : {platform.Paths.ConfigDirectory}");
                 report.AppendLine($"  data   : {platform.Paths.DataDirectory}");
                 report.AppendLine($"  logs   : {platform.Paths.LogDirectory}");
+
+                report.AppendLine();
+                report.AppendLine("Offline engine");
+                report.AppendLine($"  engine : {DescribeOfflineEngine()}");
+                var models = Path.Combine(platform.Paths.DataDirectory, "speech-models");
+                var installed = Directory.Exists(models)
+                    ? string.Join(", ", Directory.GetFiles(models, "*.tzf").Select(Path.GetFileNameWithoutExtension))
+                    : string.Empty;
+                report.AppendLine($"  models : {(installed.Length > 0 ? installed : "none downloaded")}");
 
                 report.AppendLine();
                 report.AppendLine("Browser");

@@ -18,6 +18,9 @@ namespace Cloudict.App.Views
         /// <summary>True when the user agreed and the mode should be switched on.</summary>
         public bool Confirmed { get; private set; }
 
+        /// <summary>For the XAML loader; the application passes what the machine can do.</summary>
+        public SystemAudioDialog() : this(null) { }
+
         public SystemAudioDialog(AudioRoutingStatus status)
         {
             InitializeComponent();

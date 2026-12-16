@@ -43,8 +43,11 @@ namespace Cloudict.App.Views
         /// <summary>The command as edited, or null when the user cancelled.</summary>
         public VoiceCommand Result { get; private set; }
 
+        /// <summary>A new command; also what the XAML loader uses.</summary>
+        public CommandEditorWindow() : this(null) { }
+
         /// <param name="existing">Null to create a new command, otherwise the one being edited.</param>
-        public CommandEditorWindow(VoiceCommand existing = null)
+        public CommandEditorWindow(VoiceCommand existing)
         {
             InitializeComponent();
 

@@ -1,8 +1,9 @@
 # Architecture
 
-Cloudict is a desktop voice-typing application for Windows, Linux and macOS. It has no speech model
-of its own: it drives the public Google Translate voice input in a helper Chrome window, reads what
-that page recognizes, and types the words into whatever application has focus.
+Cloudict is a desktop voice-typing application for Windows, Linux and macOS. It types what it
+hears into whatever application has focus. Speech is recognized either by the public Google
+Translate voice input in a helper browser, or offline by the tinyasr engine running in a separate
+program (`native/cloudict-asr`, GPL-3.0), behind the same `ISpeechEngine` interface.
 
 ## Project layout
 
@@ -15,6 +16,7 @@ parts that cannot, rather than relying on discipline:
 | `src/Cloudict.Platform/` | `net10.0` | **Every** operating-system call, behind those interfaces — `Windows/`, `Linux/`, `MacOS/`, `Unix/`, and `Unsupported/` stand-ins, selected at runtime |
 | `src/Cloudict.App/` | `net10.0` | The Avalonia interface: views, themes, icons, the composition root |
 | `src/Cloudict.Core.Tests/` | `net10.0` | Tests for Core |
+| `native/cloudict-asr/` | Rust | The offline speech engine: microphone and recognizer, driven over stdin/stdout |
 | `packaging/` | — | `windows/` (Inno Setup), `linux/` (deb, rpm, AppImage), `macos/` (app bundle, dmg) |
 
 Core compiling on its own — no UI framework, no runtime identifier, no reference to

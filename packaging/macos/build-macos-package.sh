@@ -32,6 +32,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 cp -R "$PUBLISH_DIR"/. "$APP/Contents/MacOS/"
 chmod +x "$APP/Contents/MacOS/Cloudict"
+chmod +x "$APP/Contents/MacOS/engine/cloudict-asr"
 
 # ChromeDriver goes to Contents/Resources, which is where macOS expects a helper tool. Left under
 # Contents/MacOS, its version-named folder is read by codesign as a nested bundle it cannot parse
@@ -62,6 +63,9 @@ if [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
   # Nested binaries must be signed before the bundle that contains them.
   find "$APP/Contents/MacOS" -type f \( -name '*.dylib' -o -name 'chromedriver' \) -exec \
     codesign --force --timestamp --options runtime --sign "$MACOS_SIGN_IDENTITY" {} \;
+  # The offline engine opens the microphone, so it needs the entitlements too.
+  codesign --force --timestamp --options runtime --entitlements "$HERE/entitlements.plist" \
+    --sign "$MACOS_SIGN_IDENTITY" "$APP/Contents/MacOS/engine/cloudict-asr"
 
   codesign --force --timestamp --options runtime \
            --entitlements "$HERE/entitlements.plist" \
@@ -156,8 +160,10 @@ To open it anyway, once:
 
 Only the first launch is affected.
 
-Cloudict also needs two things to work:
-  * Google Chrome installed.
+Cloudict also needs:
+  * Google Chrome installed, for Google Translate recognition (offline
+    recognition needs no browser).
+  * Microphone permission, asked for the first time you dictate offline.
   * Accessibility permission, so it can type into other apps:
     System Settings -> Privacy & Security -> Accessibility.
     Without it, macOS silently discards every keystroke Cloudict sends.

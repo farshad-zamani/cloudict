@@ -486,6 +486,10 @@ namespace Cloudict.Speech
                 // protected by _lastProcessedWordIndex.
                 _allWords.Clear();
                 _allWords.AddRange(Whitespace.Split(text.Trim()).Where(w => w.Length > 0));
+
+                // A recognizer that punctuates may put a mark on the word before "comma": drop it,
+                // or the command would type a second one beside it.
+                _commands?.TidyBeforePunctuationCommands(_allWords);
             }
         }
 
@@ -565,7 +569,7 @@ namespace Cloudict.Speech
                 await FlushPendingWordsAsync();
                 if (!IsRunning) return;
 
-                AutoStopReasonKey = "Main_St_RecognitionUnreachable";
+                AutoStopReasonKey = _engine.RecognitionUnreachableKey;
                 Report(AutoStopReasonKey);
                 AutoStopped?.Invoke(this, EventArgs.Empty);
                 return;
@@ -790,7 +794,8 @@ namespace Cloudict.Speech
                 {
                     // Nothing more will ever be heard, so sitting here pretending to listen only
                     // invites the page to hand back the same text again.
-                    Report("Main_St_MicLost");
+                    AutoStopReasonKey = _engine.MicrophoneLostKey;
+                    Report(AutoStopReasonKey ?? "Main_St_MicLost");
                     _microphoneFailed = true;
                     DiagnosticLog.Write("DictationSession", "microphone recovery exhausted; requesting stop");
                     AutoStopped?.Invoke(this, EventArgs.Empty);
@@ -1024,6 +1029,15 @@ namespace Cloudict.Speech
         private void Emit(string text, bool prefixSpace = true)
         {
             if (!IsRunning || string.IsNullOrEmpty(text)) return;
+
+            // Chinese, Japanese and Khmer come from the offline recognizer a character or syllable
+            // at a time, written without spaces between them.
+            if (text[0] == Offline.LiveTranscript.JoinMarker)
+            {
+                text = text.Substring(1);
+                prefixSpace = false;
+                if (text.Length == 0) return;
+            }
 
             if (IsLiveTransfer)
             {

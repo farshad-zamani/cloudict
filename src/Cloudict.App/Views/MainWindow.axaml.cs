@@ -12,6 +12,7 @@ using Cloudict.Abstractions;
 using Cloudict.App.Services;
 using Cloudict.Services;
 using Cloudict.Speech;
+using Cloudict.Speech.Offline;
 
 namespace Cloudict.App.Views
 {
@@ -26,6 +27,7 @@ namespace Cloudict.App.Views
     public partial class MainWindow : Window, IDictationOutput
     {
         private readonly GoogleTranslateEngine _engine;
+        private readonly OfflineSpeechEngine _offline;
         private readonly DictationSession _session;
         private readonly GlobalShortcuts _shortcuts;
 
@@ -54,7 +56,17 @@ namespace Cloudict.App.Views
             _engine.StatusChanged += OnEngineStatus;
             _engine.BrowserOpenChanged += OnBrowserOpenChanged;
 
-            _session = new DictationSession(_engine, AppServices.Platform.TextInjector, () => _settings, this);
+            _offline = new OfflineSpeechEngine(AppServices.SpeechModels, AppServices.SpeechEnginePath, () => _settings)
+            {
+                Priority = AppServices.Platform.SpeechPriority
+            };
+            _offline.StatusChanged += OnEngineStatus;
+            _offline.LiveTextChanged += OnLiveTextChanged;
+            AppServices.SpeechModels.Changed += OnSpeechModelsChanged;
+
+            // One session for whichever engine is chosen in Settings.
+            var speech = new SwitchingSpeechEngine(() => Offline ? _offline : _engine);
+            _session = new DictationSession(speech, AppServices.Platform.TextInjector, () => _settings, this);
             _session.StatusChanged += OnEngineStatus;
             _session.RecognizedTextChanged += OnRecognizedTextChanged;
             _session.CommandExecuted += OnCommandExecuted;
@@ -81,6 +93,9 @@ namespace Cloudict.App.Views
             SetStatus(Loc.Get("Main_Ready"));
         }
 
+
+        /// <summary>Whether speech is recognized on this computer rather than through Google Translate.</summary>
+        private bool Offline => SpeechEngines.IsOffline(_settings?.SpeechEngine);
 
         #region Lifecycle
 
@@ -113,7 +128,9 @@ namespace Cloudict.App.Views
             ReportPlatformLimitations();
             RestoreLiveTransfer();
             ResetSystemAudio();
+            ReflectEngine();
             OpenBrowserOnStartup();
+            PreloadOfflineModel();
             CheckForUpdate();
             StartWakeWatch();
             ListenForReopen();
@@ -459,7 +476,7 @@ namespace Cloudict.App.Views
         /// </summary>
         private void OpenBrowserOnStartup()
         {
-            if (_settings?.OpenBrowserOnStartup != true) return;
+            if (Offline || _settings?.OpenBrowserOnStartup != true) return;
 
             _ = Task.Run(async () =>
             {
@@ -470,6 +487,7 @@ namespace Cloudict.App.Views
                     // start — most visibly just after a reboot, when Cloudict can be up before the
                     // network is, and the page then loads as an error.
                     await Task.Delay(TimeSpan.FromMilliseconds(1200));
+                    if (Offline) return;
 
                     await Dispatcher.UIThread.InvokeAsync(() => BtnHelperBrowser.IsEnabled = false);
                     await _engine.OpenBrowserAsync();
@@ -485,6 +503,67 @@ namespace Cloudict.App.Views
                 }
             });
         }
+
+        #region Offline engine
+
+        /// <summary>
+        /// Shows what belongs to the chosen engine: the helper browser's button, or — offline —
+        /// the language model's download the first time, and a line saying where speech is heard.
+        /// </summary>
+        private void ReflectEngine()
+        {
+            var offline = Offline;
+            var installed = offline && AppServices.SpeechModels.IsInstalled(_settings.TypingLanguage);
+
+            BtnHelperBrowser.IsVisible = !offline;
+            BtnKeepMicrophone.IsVisible = !offline;     // the offline microphone never stops by itself
+
+            TxtOfflineInfo.IsVisible = installed;
+            if (installed)
+                TxtOfflineInfo.Text = Loc.Get("Main_OfflineEngine", DictationLanguages.Name(_settings.TypingLanguage));
+
+            ModelBar.IsVisible = offline && !installed;
+            if (offline) MainModelPanel.Show(AppServices.SpeechModels, _settings.TypingLanguage);
+        }
+
+        /// <summary>Loads the language model in the background, so that Start is immediate.</summary>
+        private void PreloadOfflineModel()
+        {
+            if (!Offline || _session.IsRunning
+                || !AppServices.SpeechModels.IsInstalled(_settings.TypingLanguage)) return;
+
+            _ = Task.Run(async () =>
+            {
+                try { await _offline.OpenBrowserAsync(); }
+                catch (Exception ex) { Debug.WriteLine($"[MainWindow] offline preload: {ex.Message}"); }
+            });
+        }
+
+        private void OnSpeechModelsChanged(object sender, EventArgs e) =>
+            Dispatcher.UIThread.Post(() =>
+            {
+                ReflectEngine();
+                PreloadOfflineModel();
+            });
+
+        /// <summary>Releases what the other engine was using and prepares the newly chosen one.</summary>
+        private async Task ApplyEngineAsync()
+        {
+            ReflectEngine();
+
+            if (Offline)
+            {
+                if (_engine.IsBrowserOpen) await _engine.CloseBrowserAsync();
+                PreloadOfflineModel();
+            }
+            else
+            {
+                await _offline.CloseAsync();
+                OpenBrowserOnStartup();
+            }
+        }
+
+        #endregion
 
         /// <summary>
         /// Shows the corner badge that reports whether the microphone is live. Cloudict's own window
@@ -626,8 +705,10 @@ namespace Cloudict.App.Views
                 catch (Exception ex) { Debug.WriteLine($"[MainWindow] audio restore: {ex.Message}"); }
 
                 _shortcuts.Dispose();
+                AppServices.SpeechModels.Changed -= OnSpeechModelsChanged;
                 await _session.StopAsync();
                 await _engine.CloseBrowserAsync();
+                await _offline.CloseAsync();
             }
             catch (Exception ex)
             {
@@ -640,6 +721,7 @@ namespace Cloudict.App.Views
 
                 _session.Dispose();
                 _engine.Dispose();
+                _offline.Dispose();
                 Close();
             }
         }
@@ -755,7 +837,13 @@ namespace Cloudict.App.Views
                 // Start and stop are usually driven by the shortcut while another application has
                 // focus, so this is exactly the moment the user cannot see Cloudict's own status
                 // line and the desktop has to say it instead.
-                if (await _session.StartAsync() && notify) Notify(Loc.Get("Notify_Started"));
+                var started = await _session.StartAsync();
+                if (started && notify) Notify(Loc.Get("Notify_Started"));
+
+                // Start is usually pressed by shortcut, over another application.
+                if (!started && notify && Offline
+                    && !AppServices.SpeechModels.IsInstalled(_settings.TypingLanguage))
+                    Notify(Loc.Get("Offline_St_ModelMissing"));
             }
             catch (Exception ex)
             {
@@ -788,6 +876,8 @@ namespace Cloudict.App.Views
                 // start began from whatever it had collected.
                 if (!wasRunning && _engine.IsBrowserOpen)
                     await _engine.StopListeningAsync();
+                if (!wasRunning && _offline.IsListening)
+                    await _offline.StopListeningAsync();
 
                 if (wasRunning && notify) Notify(Loc.Get("Notify_Stopped"));
             }
@@ -797,7 +887,18 @@ namespace Cloudict.App.Views
 
         private async void OnQuickTransferClick(object sender, RoutedEventArgs e)
         {
-            try { await _session.FlushPendingWordsAsync(); SetStatus(Loc.Get("Main_St_AllTransferred")); }
+            try
+            {
+                if (Offline)
+                {
+                    // Words still settling are included, once the session has read them.
+                    _offline.ReleaseAll();
+                    await Task.Delay(_settings.ProcessDelayMs + 150);
+                }
+
+                await _session.FlushPendingWordsAsync();
+                SetStatus(Loc.Get("Main_St_AllTransferred"));
+            }
             catch (Exception ex) { SetStatus(Loc.Get("Main_St_QuickTransferErrorPrefix") + ex.Message); }
         }
 
@@ -986,7 +1087,13 @@ namespace Cloudict.App.Views
 
                 if (window.Saved)
                 {
-                    _settings = AppServices.Settings.LoadSettings();
+                    var updated = AppServices.Settings.LoadSettings();
+                    var switching = SpeechEngines.IsOffline(updated.SpeechEngine) != Offline;
+
+                    // Stopped while the engine that is running is still the current one.
+                    if (switching) await StopDictationAsync(notify: false);
+
+                    _settings = updated;
                     ReloadCommands();
                     RegisterShortcuts();
                     ShowIndicator();
@@ -995,9 +1102,15 @@ namespace Cloudict.App.Views
                     // A different helper browser takes effect at once rather than at the next
                     // launch: the open one is closed and the newly chosen one opened in its place.
                     var browserAfter = Cloudict.Speech.HelperBrowsers.Normalise(_settings?.HelperBrowser);
-                    if (browserAfter != browserBefore && _engine.IsBrowserOpen)
+                    if (switching)
+                        await ApplyEngineAsync();
+                    else if (!Offline && browserAfter != browserBefore && _engine.IsBrowserOpen)
                         await ReopenHelperBrowserAsync();
                 }
+
+                // A model may have been downloaded or removed, or the language changed.
+                ReflectEngine();
+                PreloadOfflineModel();
             }
             catch (Exception ex)
             {
@@ -1027,8 +1140,14 @@ namespace Cloudict.App.Views
             Dispatcher.UIThread.Post(() => SetStatus(
                 e.Args.Length > 0 ? Loc.Get(e.MessageKey, e.Args) : Loc.Get(e.MessageKey)));
 
-        private void OnRecognizedTextChanged(object sender, string text) =>
-            Dispatcher.UIThread.Post(() => TxtRecognized.Text = text);
+        // Offline, the box shows everything heard, not only the words settled enough to type.
+        private void OnRecognizedTextChanged(object sender, string text)
+        {
+            if (!Offline) Dispatcher.UIThread.Post(() => TxtRecognized.Text = text);
+        }
+
+        private void OnLiveTextChanged(object sender, string text) =>
+            Dispatcher.UIThread.Post(() => { if (Offline) TxtRecognized.Text = text; });
 
         private void OnCommandExecuted(object sender, string phrase) =>
             Dispatcher.UIThread.Post(() => SetStatus(Loc.Get("Main_St_CommandExecuted_Fmt", phrase)));
@@ -1171,7 +1290,8 @@ namespace Cloudict.App.Views
                     _commandManager.ActiveCommands,
                     AppServices.Platform.TextInjector,
                     AppServices.Platform.KeyboardLayout,
-                    _settings.CaseSensitiveCommands));
+                    _settings.CaseSensitiveCommands,
+                    ignorePunctuation: Offline));
             }
             catch (Exception ex)
             {

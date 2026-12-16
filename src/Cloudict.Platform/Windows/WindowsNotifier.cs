@@ -58,9 +58,6 @@ namespace Cloudict.Platform.Windows
         /// <summary>Raised when the user clicks the tray icon, to bring the window back.</summary>
         public event EventHandler Activated;
 
-        /// <summary>Raised when the user right-clicks the tray icon and asks to quit.</summary>
-        public event EventHandler ExitRequested;
-
         public WindowsNotifier()
         {
             _pump = new Thread(Pump) { IsBackground = true, Name = "Cloudict tray icon" };

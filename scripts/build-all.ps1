@@ -44,6 +44,16 @@ if (-not $SkipDrivers) {
     & (Join-Path $PSScriptRoot 'fetch-chromedriver.ps1')
 }
 
+$cargo = Get-Command cargo -ErrorAction SilentlyContinue
+if ($cargo) {
+    Write-Host "`n=== offline engine ===" -ForegroundColor Cyan
+    cargo build --release --locked --target x86_64-pc-windows-msvc `
+        --manifest-path (Join-Path $repoRoot 'native\cloudict-asr\Cargo.toml')
+    if ($LASTEXITCODE -ne 0) { throw 'The offline engine failed to build.' }
+} else {
+    Write-Warning 'cargo not found: these packages will not include the offline engine. Install Rust from https://rustup.rs'
+}
+
 Write-Host "`n=== tests ===" -ForegroundColor Cyan
 dotnet test (Join-Path $repoRoot 'src\Cloudict.Core.Tests\Cloudict.Core.Tests.csproj') -c Release --nologo
 if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }

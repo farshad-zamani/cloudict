@@ -3,6 +3,7 @@
         xmlns:loc="clr-namespace:Cloudict.App.Localization"
         xmlns:model="clr-namespace:Cloudict;assembly=Cloudict.Core"
         xmlns:conv="clr-namespace:Cloudict.App.Converters"
+        xmlns:views="clr-namespace:Cloudict.App.Views"
         x:Class="Cloudict.App.Views.SettingsWindow"
         Title="{loc:Tr Settings_Title}"
         Width="960" Height="700"
@@ -54,9 +55,11 @@
                 <TextBlock Text="{loc:Tr Settings_EngineGroup}" Classes="h2"/>
                 <TextBlock Text="{loc:Tr Settings_EngineHint}" Classes="hint"/>
                 <RadioButton x:Name="RbGoogleTranslate" GroupName="engine" IsChecked="True"
-                             Content="{loc:Tr Settings_Engine_GoogleTranslate}"/>
+                             Content="{loc:Tr Settings_Engine_GoogleTranslate}"
+                             IsCheckedChanged="OnEngineChanged"/>
+                <RadioButton x:Name="RbOffline" GroupName="engine" Content="{loc:Tr Settings_Engine_Offline}"
+                             IsCheckedChanged="OnEngineChanged"/>
                 <RadioButton GroupName="engine" IsEnabled="False" Content="{loc:Tr Settings_Engine_GoogleApi}"/>
-                <RadioButton GroupName="engine" IsEnabled="False" Content="{loc:Tr Settings_Engine_Whisper}"/>
                 <RadioButton GroupName="engine" IsEnabled="False" Content="{loc:Tr Settings_Engine_WindowsSpeech}"/>
               </StackPanel>
             </Border>
@@ -70,13 +73,27 @@
               </StackPanel>
             </Border>
 
-            <Border Classes="card" Padding="18">
+            <Border x:Name="CardOffline" Classes="card" Padding="18" IsVisible="False">
+              <StackPanel Spacing="10">
+                <TextBlock Text="{loc:Tr Settings_OfflineModel}" Classes="h2"/>
+                <TextBlock Text="{loc:Tr Settings_OfflineModelHint}" Classes="hint" TextWrapping="Wrap"/>
+                <views:OfflineModelPanel x:Name="ModelPanel"/>
+                <CheckBox x:Name="ChkOfflinePunctuation" Content="{loc:Tr Settings_OfflinePunctuation}"/>
+              </StackPanel>
+            </Border>
+
+            <Border x:Name="CardBrowser" Classes="card" Padding="18">
               <StackPanel Spacing="10">
                 <TextBlock Text="{loc:Tr Settings_HelperBrowser}" Classes="h2"/>
                 <TextBlock Text="{loc:Tr Settings_HelperBrowserHint}" Classes="hint" TextWrapping="Wrap"/>
                 <ComboBox x:Name="CmbHelperBrowser" Width="380" HorizontalAlignment="Left"/>
+              </StackPanel>
+            </Border>
+
+            <Border Classes="card" Padding="18">
+              <StackPanel Spacing="10">
                 <CheckBox x:Name="ChkPrioritizeSpeech" Content="{loc:Tr Settings_PrioritizeSpeech}"/>
-                <TextBlock Text="{loc:Tr Settings_PrioritizeSpeechHint}" Classes="hint" TextWrapping="Wrap"/>
+                <TextBlock x:Name="TxtPriorityHint" Classes="hint" TextWrapping="Wrap"/>
               </StackPanel>
             </Border>
           </StackPanel>

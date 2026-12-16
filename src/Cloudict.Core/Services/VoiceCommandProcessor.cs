@@ -37,6 +37,9 @@ namespace Cloudict.Services
         private readonly ITextInjector _injector;
         private readonly IKeyboardLayout _keyboardLayout;
         private readonly StringComparison _comparison;
+        private readonly bool _ignorePunctuation;
+
+        private static readonly char[] Marks = ".,!?;:…،؛؟。，！？、".ToCharArray();
 
         /// <summary>Enabled commands as word sequences, longest first so the first hit is the best one.</summary>
         private readonly Entry[] _entries;
@@ -51,15 +54,21 @@ namespace Cloudict.Services
         /// <param name="injector">Presses keys in the focused application; may be null in tests.</param>
         /// <param name="keyboardLayout">Switches the system keyboard layout; may be null in tests.</param>
         /// <param name="caseSensitive">Whether "Comma" and "comma" are different words.</param>
+        /// <param name="ignorePunctuation">
+        /// Matches words whatever punctuation is attached, for a recognizer that adds its own:
+        /// "اینتر." is still the Enter command.
+        /// </param>
         public VoiceCommandProcessor(
             List<VoiceCommand> commands,
             ITextInjector injector = null,
             IKeyboardLayout keyboardLayout = null,
-            bool caseSensitive = false)
+            bool caseSensitive = false,
+            bool ignorePunctuation = false)
         {
             _injector = injector;
             _keyboardLayout = keyboardLayout;
             _comparison = caseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+            _ignorePunctuation = ignorePunctuation;
 
             _entries = (commands ?? new List<VoiceCommand>())
                 .Where(c => c != null && c.IsEnabled && !string.IsNullOrWhiteSpace(c.Phrase))
@@ -156,15 +165,45 @@ namespace Cloudict.Services
             }
         }
 
+        /// <summary>
+        /// Takes the recognizer's punctuation off a word that is followed by a command typing a mark,
+        /// so that the two marks do not stack. Does nothing unless punctuation is being ignored.
+        /// </summary>
+        public void TidyBeforePunctuationCommands(List<string> words)
+        {
+            if (!_ignorePunctuation || words == null) return;
+
+            for (var i = 0; i + 1 < words.Count; i++)
+            {
+                var next = LongestMatchAt(words.GetRange(i + 1, words.Count - i - 1));
+                if (next?.Command.ActionType != CommandActionType.TypeText) continue;
+                var typed = next.Command.ActionValue?.Trim();
+                if (string.IsNullOrEmpty(typed) || typed.Trim(Marks).Length > 0) continue;
+
+                var bare = words[i].TrimEnd(Marks);
+                if (bare.Length > 0) words[i] = bare;
+            }
+        }
+
         // ------------------------------------------------------------------ word comparison
 
         private bool StartsWith(IReadOnlyList<string> haystack, IReadOnlyList<string> needle, int count)
         {
             for (int i = 0; i < count; i++)
-                if (!string.Equals(Normalize(haystack[i]), Normalize(needle[i]), _comparison))
+                if (!string.Equals(Comparable(haystack[i]), Comparable(needle[i]), _comparison))
                     return false;
 
             return true;
+        }
+
+        private string Comparable(string word)
+        {
+            var normal = Normalize(word);
+            if (!_ignorePunctuation) return normal;
+
+            // A command that is itself a mark keeps it; otherwise it could match anything.
+            var bare = normal.Trim(Marks);
+            return bare.Length > 0 ? bare : normal;
         }
 
         private static string[] Split(string phrase) =>
@@ -189,7 +228,7 @@ namespace Cloudict.Services
 
                 switch (c)
                 {
-                    case '\u200C': case '\u200D': case '\u200E': case '\u200F': drop = true; break;
+                    case '\u200C': case '\u200D': case '\u200E': case '\u200F': case '\u2063': drop = true; break;
                     case '\u064A': mapped = '\u06CC'; break;   // Arabic ye -> Persian ye
                     case '\u0643': mapped = '\u06A9'; break;   // Arabic kaf -> Persian kaf
                 }
