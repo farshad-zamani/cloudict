@@ -68,7 +68,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "cloudict-asr"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "cpal",
  "serde",
@@ -640,8 +640,6 @@ dependencies = [
 [[package]]
 name = "tinyasr"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "535bb570b41437c9e33f180bcd2a36182c0c6a312b115cfb6cdaa7f48ab85a22"
 
 [[package]]
 name = "toml"

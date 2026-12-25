@@ -1,15 +1,15 @@
 [package]
 name = "cloudict-asr"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false
 description = "Cloudict's on-device speech recognition: the microphone and the tinyasr engine, driven over stdin/stdout."
 
 [dependencies]
-# The recognizer Telegram's apps use. Pinned: a new version can read a new model format,
-# and the models Cloudict downloads are pinned to match (see OfflineModels.cs).
-tinyasr = "=0.1.0"
+# On-device recognizer, with Cloudict's fixes (see tinyasr/README.md). The models Cloudict
+# downloads are pinned to match it (see OfflineModels.cs).
+tinyasr = { path = "tinyasr" }
 cpal = "0.18.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

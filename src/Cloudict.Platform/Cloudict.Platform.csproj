@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Cloudict.Core\Cloudict.Core.csproj" />
+    <InternalsVisibleTo Include="Cloudict.Core.Tests" />
   </ItemGroup>
 
   <ItemGroup>

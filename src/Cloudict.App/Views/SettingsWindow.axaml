@@ -77,8 +77,19 @@
               <StackPanel Spacing="10">
                 <TextBlock Text="{loc:Tr Settings_OfflineModel}" Classes="h2"/>
                 <TextBlock Text="{loc:Tr Settings_OfflineModelHint}" Classes="hint" TextWrapping="Wrap"/>
-                <views:OfflineModelPanel x:Name="ModelPanel"/>
-                <CheckBox x:Name="ChkOfflinePunctuation" Content="{loc:Tr Settings_OfflinePunctuation}"/>
+                <StackPanel x:Name="PnlModels" Spacing="14"/>
+                <CheckBox x:Name="ChkAutoPunctuation" Content="{loc:Tr Settings_OfflinePunctuation}"/>
+                <TextBlock Text="{loc:Tr Settings_OfflinePunctuationHint}" Classes="hint" TextWrapping="Wrap"/>
+              </StackPanel>
+            </Border>
+
+            <Border x:Name="CardModelShortcuts" Classes="card" Padding="18" IsVisible="False">
+              <StackPanel Spacing="10">
+                <TextBlock Text="{loc:Tr Settings_ModelShortcuts}" Classes="h2"/>
+                <TextBlock Text="{loc:Tr Settings_ModelShortcutsHint}" Classes="hint" TextWrapping="Wrap"/>
+                <StackPanel x:Name="PnlShortcuts" Spacing="12"/>
+                <Button Classes="success" HorizontalAlignment="Left"
+                        Content="{loc:Tr Settings_ModelShortcut_Add}" Click="OnAddModelShortcutClick"/>
               </StackPanel>
             </Border>
 
@@ -198,7 +209,10 @@
             <Border Classes="card" Padding="18">
               <StackPanel Spacing="10">
                 <TextBlock Text="{loc:Tr Settings_NotificationsGroup}" Classes="h2"/>
+                <CheckBox x:Name="ChkStartWithSystem" Content="{loc:Tr Settings_StartWithSystem}"/>
+                <TextBlock x:Name="TxtStartWithSystemHint" Text="{loc:Tr Settings_StartWithSystemHint}" Classes="hint" TextWrapping="Wrap"/>
                 <CheckBox x:Name="ChkMinimizeToTray" Content="{loc:Tr Settings_MinimizeToTray}"/>
+                <TextBlock x:Name="TxtMinimizeToTrayHint" Text="{loc:Tr Settings_MinimizeToTrayHint}" Classes="hint" TextWrapping="Wrap"/>
                 <CheckBox x:Name="ChkShowIndicator" Content="{loc:Tr Settings_ShowIndicator}"/>
                 <CheckBox x:Name="ChkOpenBrowserOnStartup" Content="{loc:Tr Settings_OpenBrowserOnStartup}"/>
                 <TextBlock Text="{loc:Tr Settings_OpenBrowserOnStartupHint}" Classes="hint"/>

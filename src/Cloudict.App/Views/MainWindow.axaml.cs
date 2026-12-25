@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
@@ -111,7 +113,19 @@ namespace Cloudict.App.Views
         /// another microphone watch and wake watch, re-registered the shortcuts, switched system audio
         /// back off and reopened a helper browser the user had closed.</para>
         /// </summary>
-        private void OnOpened(object sender, EventArgs e)
+        private void OnOpened(object sender, EventArgs e) => StartUp();
+
+        /// <summary>
+        /// Starts Cloudict without showing its window, as when it is started with the computer: the
+        /// shortcuts, the tray icon and the badge are there, and the window waits in the tray.
+        /// </summary>
+        public void StartInTray()
+        {
+            ShowInTaskbar = false;
+            StartUp();
+        }
+
+        private void StartUp()
         {
             if (_started) return;
             _started = true;
@@ -124,6 +138,8 @@ namespace Cloudict.App.Views
             ReloadCommands();
             RegisterShortcuts();
             SetUpTray();
+            ListenForQuit();
+            RefreshAutoStart();
             ShowIndicator();
             ReportPlatformLimitations();
             RestoreLiveTransfer();
@@ -513,24 +529,26 @@ namespace Cloudict.App.Views
         private void ReflectEngine()
         {
             var offline = Offline;
-            var installed = offline && AppServices.SpeechModels.IsInstalled(_settings.TypingLanguage);
+            var model = OfflineModels.Active(_settings);
+            var installed = offline && AppServices.SpeechModels.IsInstalled(model?.File);
 
             BtnHelperBrowser.IsVisible = !offline;
             BtnKeepMicrophone.IsVisible = !offline;     // the offline microphone never stops by itself
 
             TxtOfflineInfo.IsVisible = installed;
             if (installed)
-                TxtOfflineInfo.Text = Loc.Get("Main_OfflineEngine", DictationLanguages.Name(_settings.TypingLanguage));
+                TxtOfflineInfo.Text = Loc.Get("Main_OfflineEngine", DictationLanguages.ModelName(_settings.TypingLanguage, model));
 
             ModelBar.IsVisible = offline && !installed;
-            if (offline) MainModelPanel.Show(AppServices.SpeechModels, _settings.TypingLanguage);
+            if (offline) MainModelPanel.Show(_settings.TypingLanguage, model);
         }
+
+        private bool IsActiveModelInstalled => AppServices.SpeechModels.IsInstalled(OfflineModels.Active(_settings)?.File);
 
         /// <summary>Loads the language model in the background, so that Start is immediate.</summary>
         private void PreloadOfflineModel()
         {
-            if (!Offline || _session.IsRunning
-                || !AppServices.SpeechModels.IsInstalled(_settings.TypingLanguage)) return;
+            if (!Offline || _session.IsRunning || !IsActiveModelInstalled) return;
 
             _ = Task.Run(async () =>
             {
@@ -545,6 +563,71 @@ namespace Cloudict.App.Views
                 ReflectEngine();
                 PreloadOfflineModel();
             });
+
+        private ModelShortcut _nextModel;
+        private bool _switchingModel;
+
+        /// <summary>
+        /// A model's shortcut was pressed: from here on, speech goes through that model. What was said
+        /// so far is typed first, by the model that heard it, and the microphone is on afterwards —
+        /// pressing the shortcut is all it takes to go on speaking.
+        /// </summary>
+        private async Task SwitchModelAsync(ModelShortcut shortcut)
+        {
+            // Pressed again while a switch is under way: the last one pressed is the one wanted.
+            _nextModel = shortcut;
+            if (_switchingModel) return;
+            _switchingModel = true;
+
+            try
+            {
+                while (_nextModel is { } wanted && !_closing)
+                {
+                    _nextModel = null;
+
+                    var model = OfflineModels.Find(wanted.Language, wanted.Model);
+                    var name = DictationLanguages.ModelName(wanted.Language, model);
+                    if (!AppServices.SpeechModels.IsInstalled(model?.File))
+                    {
+                        SetStatus(Loc.Get("Main_St_ModelNotDownloaded", name));
+                        Notify(Loc.Get("Main_St_ModelNotDownloaded", name));
+                        continue;
+                    }
+
+                    var current = _settings.TypingLanguage == wanted.Language && OfflineModels.Active(_settings) == model;
+                    if (!current)
+                    {
+                        if (_session.IsRunning)
+                        {
+                            // Closing the microphone settles the last words, so none is lost.
+                            await _offline.StopListeningAsync();
+                            await SendAllAsync();
+                            await StopDictationAsync(notify: false);
+                        }
+
+                        _settings.TypingLanguage = wanted.Language;
+                        _settings.ChooseOfflineModel(wanted.Language, model.Id);
+                        AppServices.Settings.SaveSettings(_settings);
+                        ReloadCommands();
+                        ReflectEngine();
+                    }
+
+                    if (!_session.IsRunning) await StartDictationAsync(notify: false);
+                    if (!_session.IsRunning) continue;      // StartDictationAsync has said why
+
+                    SetStatus(Loc.Get("Main_St_ModelActive", name));
+                    Notify(Loc.Get("Main_St_ModelActive", name));
+                }
+            }
+            catch (Exception ex)
+            {
+                SetStatus(Loc.Get("Main_St_MicEnableErrorPrefix") + ex.Message);
+            }
+            finally
+            {
+                _switchingModel = false;
+            }
+        }
 
         /// <summary>Releases what the other engine was using and prepares the newly chosen one.</summary>
         private async Task ApplyEngineAsync()
@@ -612,6 +695,15 @@ namespace Cloudict.App.Views
             {
                 native.Activated += (_, __) => Dispatcher.UIThread.Post(RestoreFromTray);
                 native.SetTooltip("Cloudict");
+                native.SetMenu(() => new[]
+                {
+                    new TrayMenuItem(Loc.Get("Tray_Show"), () => Dispatcher.UIThread.Post(RestoreFromTray)),
+                    null,
+                    new TrayMenuItem(DictationMenuText, () => Dispatcher.UIThread.Post(async () => await ToggleDictationAsync())),
+                    new TrayMenuItem(Loc.Get("Tray_Settings"), () => Dispatcher.UIThread.Post(OpenSettingsFromTray)),
+                    null,
+                    new TrayMenuItem(Loc.Get("Tray_Quit"), () => Dispatcher.UIThread.Post(RequestExit))
+                }, LocalizationManager.IsRightToLeft);
                 return;
             }
 
@@ -620,6 +712,12 @@ namespace Cloudict.App.Views
                 var show = new NativeMenuItem(Loc.Get("Tray_Show"));
                 show.Click += (_, __) => Dispatcher.UIThread.Post(RestoreFromTray);
 
+                _trayDictation = new NativeMenuItem(DictationMenuText);
+                _trayDictation.Click += (_, __) => Dispatcher.UIThread.Post(async () => await ToggleDictationAsync());
+
+                var settings = new NativeMenuItem(Loc.Get("Tray_Settings"));
+                settings.Click += (_, __) => Dispatcher.UIThread.Post(OpenSettingsFromTray);
+
                 var quit = new NativeMenuItem(Loc.Get("Tray_Quit"));
                 quit.Click += (_, __) => Dispatcher.UIThread.Post(RequestExit);
 
@@ -627,7 +725,10 @@ namespace Cloudict.App.Views
                 {
                     ToolTipText = "Cloudict",
                     IsVisible = true,
-                    Menu = new NativeMenu { Items = { show, quit } }
+                    Menu = new NativeMenu
+                    {
+                        Items = { show, new NativeMenuItemSeparator(), _trayDictation, settings, new NativeMenuItemSeparator(), quit }
+                    }
                 };
 
                 _trayIcon.Clicked += (_, __) => Dispatcher.UIThread.Post(RestoreFromTray);
@@ -642,22 +743,37 @@ namespace Cloudict.App.Views
             }
         }
 
+        private NativeMenuItem _trayDictation;
+
+        private string DictationMenuText => Loc.Get(_session.IsRunning ? "Tray_StopDictation" : "Tray_StartDictation");
+
+        private void OpenSettingsFromTray()
+        {
+            RestoreFromTray();
+            OnSettingsClick(this, null);
+        }
+
+        /// <summary>Whether the window goes to the tray when it is minimised or closed.</summary>
+        private bool LivesInTray => _settings?.MinimizeToTray == true && !OperatingSystem.IsMacOS();
+
+        private void HideToTray()
+        {
+            Hide();
+            ShowInTaskbar = false;
+        }
+
         /// <summary>Sends the window to the tray rather than the taskbar, when the user asked for that.</summary>
         private void OnWindowPropertyChanged(object sender, AvaloniaPropertyChangedEventArgs e)
         {
             if (e.Property != WindowStateProperty) return;
             if (WindowState != WindowState.Minimized) return;
-            if (_settings?.MinimizeToTray != true) return;
 
             // Not on macOS, where a minimised window is already in the Dock. Hiding it there did not
             // take it out of the Dock: the Dock kept its thumbnail, and clicking that brought back a
             // window Avalonia had stopped drawing — the empty black window from the macOS report. On
             // a Mac the window minimises to the Dock as every other application's does, and the
             // menu-bar icon is there either way.
-            if (OperatingSystem.IsMacOS()) return;
-
-            Hide();
-            ShowInTaskbar = false;
+            if (LivesInTray) HideToTray();
         }
 
         /// <summary>
@@ -686,14 +802,40 @@ namespace Cloudict.App.Views
             }
         }
 
+        /// <summary>Ends Cloudict, whatever closing the window does.</summary>
         private void RequestExit() => Close();
+
+        private bool _readyToClose;
+        private bool _toldAboutTray;
 
         private async void OnClosing(object sender, WindowClosingEventArgs e)
         {
-            if (_closing) return;
+            if (_readyToClose) return;
+
+            // The computer is shutting down or the user is signing out. Holding the window open here
+            // would hold that up — Windows names the program that does — so only what outlives
+            // Cloudict is put right, at once; the helper programs end with the session.
+            if (e.CloseReason == WindowCloseReason.OSShutdown)
+            {
+                try { AppServices.Platform.AudioRouting?.Disable(); }
+                catch (Exception ex) { Debug.WriteLine($"[MainWindow] audio restore: {ex.Message}"); }
+                return;
+            }
 
             // Shutting the browser down takes a moment; let it finish rather than orphaning Chrome.
             e.Cancel = true;
+            if (_closing) return;
+
+            // The window's own close button, not RequestExit: with the tray in use, it closes the
+            // window and leaves Cloudict running there.
+            if (LivesInTray && !e.IsProgrammatic && e.CloseReason == WindowCloseReason.WindowClosing)
+            {
+                HideToTray();
+                if (!_toldAboutTray) Notify(Loc.Get("Tray_StillRunning"));
+                _toldAboutTray = true;
+                return;
+            }
+
             _closing = true;
 
             try
@@ -722,8 +864,46 @@ namespace Cloudict.App.Views
                 _session.Dispose();
                 _engine.Dispose();
                 _offline.Dispose();
+                _readyToClose = true;
                 Close();
             }
+        }
+
+        /// <summary>
+        /// Lets the installer end Cloudict before it replaces the program. It asks the window with a
+        /// message of its own, because an ordinary close may only send Cloudict to the tray.
+        /// See packaging/windows/close-running-app.iss.
+        /// </summary>
+        private void ListenForQuit()
+        {
+            if (!OperatingSystem.IsWindows()) return;
+
+            try
+            {
+                var quit = RegisterWindowMessage("Cloudict.Quit");
+                if (quit == 0) return;
+
+                Win32Properties.AddWndProcHookCallback(this, (IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, ref bool handled) =>
+                {
+                    if (msg != quit) return IntPtr.Zero;
+                    handled = true;
+                    Dispatcher.UIThread.Post(RequestExit);
+                    return IntPtr.Zero;
+                });
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[MainWindow] quit message: {ex.Message}");
+            }
+        }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern uint RegisterWindowMessage(string name);
+
+        private static void RefreshAutoStart()
+        {
+            try { AppServices.Platform.AutoStart.Refresh(); }
+            catch (Exception ex) { Debug.WriteLine($"[MainWindow] start with the computer: {ex.Message}"); }
         }
 
         /// <summary>
@@ -841,8 +1021,7 @@ namespace Cloudict.App.Views
                 if (started && notify) Notify(Loc.Get("Notify_Started"));
 
                 // Start is usually pressed by shortcut, over another application.
-                if (!started && notify && Offline
-                    && !AppServices.SpeechModels.IsInstalled(_settings.TypingLanguage))
+                if (!started && notify && Offline && !IsActiveModelInstalled)
                     Notify(Loc.Get("Offline_St_ModelMissing"));
             }
             catch (Exception ex)
@@ -885,18 +1064,24 @@ namespace Cloudict.App.Views
             finally { BtnStop.IsEnabled = true; ReflectRunningState(); }
         }
 
+        /// <summary>Types everything heard so far now.</summary>
+        private async Task SendAllAsync()
+        {
+            if (Offline)
+            {
+                // Words still settling are included, once the session has read them.
+                _offline.ReleaseAll();
+                await Task.Delay(_settings.ProcessDelayMs + 150);
+            }
+
+            await _session.FlushPendingWordsAsync();
+        }
+
         private async void OnQuickTransferClick(object sender, RoutedEventArgs e)
         {
             try
             {
-                if (Offline)
-                {
-                    // Words still settling are included, once the session has read them.
-                    _offline.ReleaseAll();
-                    await Task.Delay(_settings.ProcessDelayMs + 150);
-                }
-
-                await _session.FlushPendingWordsAsync();
+                await SendAllAsync();
                 SetStatus(Loc.Get("Main_St_AllTransferred"));
             }
             catch (Exception ex) { SetStatus(Loc.Get("Main_St_QuickTransferErrorPrefix") + ex.Message); }
@@ -1076,8 +1261,13 @@ namespace Cloudict.App.Views
             }
         }
 
+        private bool _settingsOpen;
+
         private async void OnSettingsClick(object sender, RoutedEventArgs e)
         {
+            if (_settingsOpen) return;      // the tray menu can ask again while it is open
+            _settingsOpen = true;
+
             try
             {
                 var browserBefore = Cloudict.Speech.HelperBrowsers.Normalise(_settings?.HelperBrowser);
@@ -1088,7 +1278,9 @@ namespace Cloudict.App.Views
                 if (window.Saved)
                 {
                     var updated = AppServices.Settings.LoadSettings();
-                    var switching = SpeechEngines.IsOffline(updated.SpeechEngine) != Offline;
+                    var switching = SpeechEngines.IsOffline(updated.SpeechEngine) != Offline
+                                    || (Offline && (updated.TypingLanguage != _settings.TypingLanguage
+                                                    || OfflineModels.Active(updated) != OfflineModels.Active(_settings)));
 
                     // Stopped while the engine that is running is still the current one.
                     if (switching) await StopDictationAsync(notify: false);
@@ -1115,6 +1307,10 @@ namespace Cloudict.App.Views
             catch (Exception ex)
             {
                 SetStatus(Loc.Get("Main_OpenSettingsError", ex.Message));
+            }
+            finally
+            {
+                _settingsOpen = false;
             }
         }
 
@@ -1204,6 +1400,7 @@ namespace Cloudict.App.Views
             var tooltip = "Cloudict - " + Loc.Get(running ? "Indicator_Listening" : "Indicator_Idle");
             AppServices.Platform.TrayPresence?.SetTooltip(tooltip);
             if (_trayIcon != null) _trayIcon.ToolTipText = tooltip;
+            if (_trayDictation != null) _trayDictation.Header = DictationMenuText;
         }
 
         /// <summary>
@@ -1257,10 +1454,13 @@ namespace Cloudict.App.Views
 
         private void RegisterShortcuts()
         {
-            _shortcuts.Apply(
+            var refused = _shortcuts.Apply(
                 _settings,
                 onStart: () => Dispatcher.UIThread.Post(async () => await StartDictationAsync()),
-                onStop: () => Dispatcher.UIThread.Post(async () => await StopDictationAsync()));
+                onStop: () => Dispatcher.UIThread.Post(async () => await StopDictationAsync()),
+                onModel: model => Dispatcher.UIThread.Post(async () => await SwitchModelAsync(model)));
+
+            if (refused.Count > 0) SetStatus(Loc.Get("Main_St_ShortcutTaken", string.Join(", ", refused)));
         }
 
         /// <summary>
@@ -1312,6 +1512,7 @@ namespace Cloudict.App.Views
                     case InstanceCommand.Start: await StartDictationAsync(); break;
                     case InstanceCommand.Stop: await StopDictationAsync(); break;
                     case InstanceCommand.Show: RestoreFromTray(); break;
+                    case InstanceCommand.Quit: RequestExit(); break;
                 }
             });
 

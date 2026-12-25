@@ -1,0 +1,21 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="clr-namespace:Cloudict.App.Localization"
+             xmlns:views="clr-namespace:Cloudict.App.Views"
+             x:Class="Cloudict.App.Views.ModelShortcutRow">
+
+  <!-- One shortcut: the model it switches to and its keys. The model can be downloaded right here. -->
+  <StackPanel Spacing="6">
+    <WrapPanel>
+      <ComboBox x:Name="CmbModel" Width="260" Margin="0,4,14,4" SelectionChanged="OnModelChanged"
+                AutomationProperties.Name="{loc:Tr Settings_ModelShortcut_Model}"/>
+      <CheckBox x:Name="ChkCtrl" Content="Ctrl" Margin="0,4,8,4"/>
+      <CheckBox x:Name="ChkAlt" Content="Alt" Margin="0,4,8,4"/>
+      <CheckBox x:Name="ChkShift" Content="Shift" Margin="0,4,8,4"/>
+      <TextBox x:Name="TxtKey" Classes="field" Width="60" Margin="0,4,14,4"
+               AutomationProperties.Name="{loc:Tr Settings_ModelShortcut_Key}"/>
+      <Button Classes="subtle" Margin="0,4" Content="{loc:Tr Settings_ModelShortcut_Remove}" Click="OnRemoveClick"/>
+    </WrapPanel>
+    <views:OfflineModelPanel x:Name="ModelPanel" HideWhenInstalled="True"/>
+  </StackPanel>
+</UserControl>

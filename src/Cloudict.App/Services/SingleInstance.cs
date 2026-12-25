@@ -15,7 +15,8 @@ namespace Cloudict.App.Services
         Show,
         Toggle,
         Start,
-        Stop
+        Stop,
+        Quit
     }
 
     /// <summary>
@@ -49,6 +50,7 @@ namespace Cloudict.App.Services
                     case "--start": return InstanceCommand.Start;
                     case "--stop": return InstanceCommand.Stop;
                     case "--show": return InstanceCommand.Show;
+                    case "--quit": return InstanceCommand.Quit;
                 }
             }
 

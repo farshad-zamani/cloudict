@@ -309,7 +309,7 @@ public class OfflineSpeechTests : IDisposable
         var server = new Server { Files = { ["fa.tzf.gz"] = model, ["vad.onnx.gz"] = vad } };
         var file = Describe("fa.tzf", model);
         var voice = Describe("vad.onnx", vad);
-        var store = new OfflineModelStore(_folder, server, lang => lang == "fa" ? file : null, voice);
+        var store = new OfflineModelStore(_folder, server, voice);
         return (store, server, file);
     }
 
@@ -317,40 +317,75 @@ public class OfflineSpeechTests : IDisposable
     public async Task A_download_is_verified_unpacked_and_reported()
     {
         var (store, _, file) = Store();
-        Assert.False(store.IsInstalled("fa"));
-        Assert.True(store.BytesToDownload("fa") > 0);
+        Assert.False(store.IsInstalled(file));
+        Assert.True(store.BytesToDownload(file) > 0);
 
         var last = 0.0;
-        await store.DownloadAsync("fa", new Progress(p => last = p));
+        await store.DownloadAsync(file, new Progress(p => last = p));
 
-        Assert.True(store.IsInstalled("fa"));
+        Assert.True(store.IsInstalled(file));
         Assert.Equal("persian model", File.ReadAllText(store.PathOf(file)));
         Assert.Equal(1.0, last);
-        Assert.Equal(0, store.BytesToDownload("fa"));
+        Assert.Equal(0, store.BytesToDownload(file));
         Assert.Empty(Directory.GetFiles(_folder, "*.part"));
     }
 
     [Fact]
     public async Task An_altered_download_is_refused_and_leaves_nothing()
     {
-        var (store, server, _) = Store();
+        var (store, server, file) = Store();
         var tampered = server.Files["fa.tzf.gz"].ToArray();
         tampered[^10] ^= 0xFF;
         server.Files["fa.tzf.gz"] = tampered;
 
-        await Assert.ThrowsAsync<InvalidDataException>(() => store.DownloadAsync("fa"));
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.DownloadAsync(file));
 
-        Assert.False(store.IsInstalled("fa"));
+        Assert.False(store.IsInstalled(file));
         Assert.DoesNotContain(Directory.GetFiles(_folder), f => f.EndsWith(".part") || f.EndsWith("fa.tzf"));
     }
 
     [Fact]
     public async Task Deleting_the_last_model_removes_the_voice_activity_model_too()
     {
-        var (store, _, _) = Store();
-        await store.DownloadAsync("fa");
-        store.Delete("fa");
+        var (store, _, file) = Store();
+        await store.DownloadAsync(file);
+        store.Delete(file);
         Assert.Empty(Directory.GetFiles(_folder));
+    }
+
+    [Fact]
+    public async Task A_model_published_uncompressed_is_kept_as_it_comes()
+    {
+        var (store, server, _) = Store();
+        var plain = Encoding.UTF8.GetBytes("a model from elsewhere");
+        server.Files["other-v1.tzf"] = plain;
+        var file = new OfflineModelFile("other.tzf", plain.Length, Convert.ToHexString(SHA256.HashData(plain)),
+            "https://example.org/models/other-v1.tzf");
+
+        await store.DownloadAsync(file);
+
+        Assert.True(store.IsInstalled(file));
+        Assert.Equal("a model from elsewhere", File.ReadAllText(store.PathOf(file)));
+        Assert.Empty(Directory.GetFiles(_folder, "*.part"));
+    }
+
+    [Fact]
+    public void Each_language_has_a_usual_model_and_an_unknown_choice_falls_back_to_it()
+    {
+        var settings = new AppSettings { TypingLanguage = "fa" };
+        Assert.Equal(OfflineModels.Standard, OfflineModels.Active(settings).Id);
+
+        settings.ChooseOfflineModel("fa", OfflineModels.Formal);
+        Assert.Equal("en-fa.tzf", OfflineModels.Active(settings).File.FileName);
+
+        settings.ChooseOfflineModel("fa", "RetiredModel");
+        Assert.Equal(OfflineModels.Standard, OfflineModels.Active(settings).Id);
+
+        settings.ChooseOfflineModel("fa", OfflineModels.Formal);
+        settings.TypingLanguage = "en";                             // the choice is Persian's alone
+        Assert.Equal(OfflineModels.Standard, OfflineModels.Active(settings).Id);
+        settings.TypingLanguage = "xx";
+        Assert.Null(OfflineModels.Active(settings));
     }
 
     private sealed class Progress : IProgress<double>
@@ -370,6 +405,7 @@ public class OfflineSpeechTests : IDisposable
         public readonly List<string> Sent = new();
         public bool Microphone = true;
         public bool Disposed;
+        public string Model;
         public int ProcessId => 4242;
         public bool HasExited { get; private set; }
         public event Action<string> LineReceived;
@@ -381,6 +417,7 @@ public class OfflineSpeechTests : IDisposable
         {
             var cmd = (string)JObject.Parse(line)["cmd"];
             Sent.Add(cmd);
+            if (cmd == "load") Model = Path.GetFileName((string)JObject.Parse(line)["model"]);
             if (cmd == "load") Say(new { @event = "loaded", lang = "fa" });
             if (cmd == "start")
             {
@@ -422,13 +459,15 @@ public class OfflineSpeechTests : IDisposable
         Directory.CreateDirectory(_folder);
         File.WriteAllText(Path.Combine(_folder, "fa.tzf"), "m");
         File.WriteAllText(Path.Combine(_folder, "vad.onnx"), "v");
-        var store = new OfflineModelStore(_folder, null, lang => lang == "fa" ? model : null, voice);
+        File.WriteAllText(Path.Combine(_folder, "formal.tzf"), "f");
+        var formal = Describe("formal.tzf", Gzip("f"));
+        var store = new OfflineModelStore(_folder, null, voice);
         var engine = new OfflineSpeechEngine(store, () => settings, () =>
         {
             var host = new Host { Microphone = microphone };
             hosts.Add(host);
             return host;
-        });
+        }, s => s.TypingLanguage != "fa" ? null : s.OfflineModelIdFor("fa") == OfflineModels.Formal ? formal : model);
         engine.StatusChanged += (_, e) => statuses?.Add(e.MessageKey);
         return engine;
     }
@@ -499,6 +538,42 @@ public class OfflineSpeechTests : IDisposable
     }
 
     [Fact]
+    public async Task Choosing_another_model_loads_it_in_place_of_the_first()
+    {
+        var hosts = new List<Host>();
+        var settings = Persian();
+        using var engine = Engine(hosts, settings);
+        await engine.StartListeningAsync();
+        await engine.StopListeningAsync();
+
+        settings.ChooseOfflineModel("fa", OfflineModels.Formal);
+        Assert.True(await engine.StartListeningAsync());
+
+        Assert.Equal(new[] { "fa.tzf", "formal.tzf" }, hosts.Select(h => h.Model));
+        Assert.True(hosts[0].Disposed);
+        hosts[0].Commit(1000, ("قدیمی", 0.2, 0.6));                 // a late line from the old one
+        hosts[1].Commit(1000, ("تازه", 0.2, 0.6));
+        Assert.Equal("تازه", await engine.ReadRecognizedTextAsync());
+    }
+
+    [Fact]
+    public async Task Punctuation_is_left_out_unless_asked_for()
+    {
+        var hosts = new List<Host>();
+        var settings = Persian();
+        using var engine = Engine(hosts, settings);
+        await engine.StartListeningAsync();
+        hosts[0].Commit(1000, ("سلام،", 0.2, 0.6), ("خوبی؟", 0.7, 1.1));
+        Assert.Equal("سلام خوبی", await engine.ReadRecognizedTextAsync());
+
+        settings.AutoPunctuation = true;
+        await engine.StopListeningAsync();
+        await engine.StartListeningAsync();
+        hosts[0].Commit(1000, ("سلام،", 0.2, 0.6), ("خوبی؟", 0.7, 1.1));
+        Assert.Equal("سلام، خوبی؟", await engine.ReadRecognizedTextAsync());
+    }
+
+    [Fact]
     public async Task No_microphone_and_no_model_are_reported()
     {
         var statuses = new List<string>();
@@ -554,6 +629,7 @@ public class OfflineSpeechTests : IDisposable
         settings.WordByWordDelayMs = 60;
         settings.TransferStartDelayMs = 60;
         settings.InactivityDelayMs = 400;
+        settings.AutoPunctuation = true;
         using var engine = Engine(hosts, settings);
         var injector = new Injector();
         using var session = new DictationSession(engine, injector, () => settings, new Output()) { IsLiveTransfer = true };

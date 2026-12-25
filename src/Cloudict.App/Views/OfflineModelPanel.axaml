@@ -2,11 +2,16 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="Cloudict.App.Views.OfflineModelPanel">
 
-  <!-- One language's offline model: whether it is here, and downloading or removing it. -->
-  <StackPanel Spacing="8">
+  <!-- One offline model: what it is for, whether it is here, and downloading or removing it. -->
+  <StackPanel Spacing="6">
     <Grid ColumnDefinitions="*,Auto">
-      <TextBlock x:Name="TxtState" Grid.Column="0" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="13"/>
-      <Button x:Name="BtnAction" Grid.Column="1" Margin="12,0,0,0" Padding="14,7" Click="OnActionClick"/>
+      <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+        <RadioButton x:Name="RbChosen" IsVisible="False" IsCheckedChanged="OnChosenChanged"/>
+        <TextBlock x:Name="TxtHint" IsVisible="False" Classes="hint" TextWrapping="Wrap" Margin="28,0,0,0"/>
+        <TextBlock x:Name="TxtState" TextWrapping="Wrap" FontSize="13"/>
+      </StackPanel>
+      <Button x:Name="BtnAction" Grid.Column="1" Margin="12,0,0,0" Padding="14,7"
+              VerticalAlignment="Center" Click="OnActionClick"/>
     </Grid>
     <ProgressBar x:Name="Progress" IsVisible="False" Minimum="0" Maximum="1" Height="6"/>
   </StackPanel>

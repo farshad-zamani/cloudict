@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -15,8 +16,11 @@ namespace Cloudict.Platform.Windows
     /// as a stray blue "i" because notifications created their own — and it doubles as the tray
     /// presence the user sees, including the click that restores the window.</para>
     ///
-    /// <para>The icon needs a window to send its callbacks to, so this creates a message-only window
-    /// on a dedicated thread, the same shape as the global-hotkey listener.</para>
+    /// <para>The icon needs a window to send its callbacks to, so this creates one on a dedicated
+    /// thread, the same shape as the global-hotkey listener. It is hidden but not message-only:
+    /// only a real top-level window can hold the foreground for the right-click menu, without which
+    /// the menu would stay open when the user clicks elsewhere, and only such windows are told when
+    /// the taskbar appears.</para>
     /// </summary>
     [SupportedOSPlatform("windows")]
     internal sealed class WindowsNotifier : INotifier, ITrayPresence
@@ -26,6 +30,9 @@ namespace Cloudict.Platform.Windows
         private const int WM_LBUTTONDBLCLK = 0x0203;
         private const int WM_RBUTTONUP = 0x0205;
         private const int WM_DESTROY = 0x0002;
+        private const int WM_CLOSE = 0x0010;
+        private const int WM_NULL = 0x0000;
+        private const int WM_TIMER = 0x0113;
 
         private const uint NIM_ADD = 0x00000000;
         private const uint NIM_MODIFY = 0x00000001;
@@ -38,7 +45,16 @@ namespace Cloudict.Platform.Windows
 
         private const uint NIIF_INFO = 0x00000001;
 
-        private static readonly IntPtr HWND_MESSAGE = new IntPtr(-3);
+        private const int WS_POPUP = unchecked((int)0x80000000);
+        private const int WS_EX_TOOLWINDOW = 0x00000080;
+
+        private const uint MF_STRING = 0x0000;
+        private const uint MF_SEPARATOR = 0x0800;
+        private const uint TPM_RIGHTBUTTON = 0x0002;
+        private const uint TPM_RIGHTALIGN = 0x0008;
+        private const uint TPM_NONOTIFY = 0x0080;
+        private const uint TPM_RETURNCMD = 0x0100;
+        private const uint TPM_LAYOUTRTL = 0x8000;
 
         private readonly ManualResetEventSlim _ready = new ManualResetEventSlim(false);
         private readonly object _gate = new object();
@@ -50,6 +66,9 @@ namespace Cloudict.Platform.Windows
         private volatile bool _disposed;
         private bool _iconAdded;
         private string _tooltip = "Cloudict";
+        private uint _taskbarCreated;
+        private Func<IReadOnlyList<TrayMenuItem>> _menuItems;
+        private bool _rightToLeft;
 
         private static void Log(string message) => DiagnosticLog.Write("WindowsNotifier", message);
 
@@ -100,6 +119,12 @@ namespace Cloudict.Platform.Windows
             Shell_NotifyIcon(NIM_MODIFY, ref data);
         }
 
+        public void SetMenu(Func<IReadOnlyList<TrayMenuItem>> items, bool rightToLeft)
+        {
+            _rightToLeft = rightToLeft;
+            _menuItems = items;
+        }
+
         /// <summary>Balloon text is truncated by the API anyway; doing it here keeps it predictable.</summary>
         private static string Truncate(string value, int max) =>
             string.IsNullOrEmpty(value) ? string.Empty :
@@ -129,8 +154,10 @@ namespace Cloudict.Platform.Windows
                     return;
                 }
 
-                _hwnd = CreateWindowEx(0, className, className, 0, 0, 0, 0, 0,
-                                       HWND_MESSAGE, IntPtr.Zero, wc.hInstance, IntPtr.Zero);
+                // Without a title: the installer looks for Cloudict's main window by its title.
+                _taskbarCreated = RegisterWindowMessage("TaskbarCreated");
+                _hwnd = CreateWindowEx(WS_EX_TOOLWINDOW, className, string.Empty, WS_POPUP, 0, 0, 0, 0,
+                                       IntPtr.Zero, IntPtr.Zero, wc.hInstance, IntPtr.Zero);
 
                 if (_hwnd == IntPtr.Zero)
                 {
@@ -181,6 +208,11 @@ namespace Cloudict.Platform.Windows
                 _icon = LoadIcon(IntPtr.Zero, (IntPtr)32512);   // IDI_APPLICATION
         }
 
+        /// <summary>
+        /// Adds the icon, trying again until it is there. Started with Windows, Cloudict can be up
+        /// before the taskbar is, or while it is too busy to answer — and a Cloudict that starts in
+        /// the tray without its icon could not be reached at all.
+        /// </summary>
         private void AddIcon()
         {
             var data = CreateData();
@@ -190,6 +222,45 @@ namespace Cloudict.Platform.Windows
             Log(_iconAdded
                 ? $"tray icon added (hwnd 0x{_hwnd.ToInt64():X}, icon 0x{_icon.ToInt64():X})"
                 : $"Shell_NotifyIcon(NIM_ADD) failed ({Marshal.GetLastWin32Error()})");
+
+            if (_iconAdded) KillTimer(_hwnd, (IntPtr)1);
+            else SetTimer(_hwnd, (IntPtr)1, 2000, IntPtr.Zero);
+        }
+
+        /// <summary>
+        /// Shows the menu at the pointer and carries out what is picked. The window has to be the
+        /// foreground one while the menu is open, and be sent a message after it: both are what
+        /// Windows needs to close the menu on a click elsewhere (see TrackPopupMenu's remarks).
+        /// </summary>
+        private void ShowMenu()
+        {
+            var items = _menuItems?.Invoke();
+            if (items == null || items.Count == 0)
+            {
+                Raise(Activated);
+                return;
+            }
+
+            var menu = CreatePopupMenu();
+            try
+            {
+                for (var i = 0; i < items.Count; i++)
+                    AppendMenu(menu, items[i] == null ? MF_SEPARATOR : MF_STRING, (IntPtr)(i + 1), items[i]?.Text);
+                SetMenuDefaultItem(menu, 1, 0);
+
+                GetCursorPos(out var at);
+                SetForegroundWindow(_hwnd);
+                var chosen = TrackPopupMenuEx(menu,
+                    TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | (_rightToLeft ? TPM_LAYOUTRTL | TPM_RIGHTALIGN : 0),
+                    at.x, at.y, _hwnd, IntPtr.Zero);
+                PostMessage(_hwnd, WM_NULL, IntPtr.Zero, IntPtr.Zero);
+
+                if (chosen > 0) Raise((_, _) => items[chosen - 1].Invoke());
+            }
+            finally
+            {
+                DestroyMenu(menu);
+            }
         }
 
         private NOTIFYICONDATA CreateData() => new NOTIFYICONDATA
@@ -214,15 +285,30 @@ namespace Cloudict.Platform.Windows
                         break;
 
                     case WM_RBUTTONUP:
-                        // No native menu: a right-click restores the window, where every action
-                        // already has a button. Reimplementing a Win32 popup menu would add a
-                        // second place for the same commands to drift out of step.
-                        Raise(Activated);
+                        try { ShowMenu(); }
+                        catch (Exception ex) { Debug.WriteLine($"[WindowsNotifier] menu: {ex.Message}"); }
                         break;
                 }
 
                 return IntPtr.Zero;
             }
+
+            // The taskbar has (re)started and knows none of the icons it had.
+            if (_taskbarCreated != 0 && msg == (int)_taskbarCreated)
+            {
+                AddIcon();
+                return IntPtr.Zero;
+            }
+
+            if (msg == WM_TIMER)
+            {
+                if (_iconAdded) KillTimer(hwnd, (IntPtr)1);
+                else AddIcon();
+                return IntPtr.Zero;
+            }
+
+            // Whoever asks every window of the program to close means the main one.
+            if (msg == WM_CLOSE) return IntPtr.Zero;
 
             if (msg == WM_DESTROY)
             {
@@ -322,6 +408,19 @@ namespace Cloudict.Platform.Windows
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern bool Shell_NotifyIcon(uint message, ref NOTIFYICONDATA data);
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr ExtractIcon(IntPtr hInst, string file, int index);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr LoadIcon(IntPtr hInstance, IntPtr iconName);
+        [StructLayout(LayoutKind.Sequential)]
+        private struct POINT { public int x, y; }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessage(string name);
+        [DllImport("user32.dll")] private static extern IntPtr SetTimer(IntPtr hWnd, IntPtr id, uint milliseconds, IntPtr callback);
+        [DllImport("user32.dll")] private static extern bool KillTimer(IntPtr hWnd, IntPtr id);
+        [DllImport("user32.dll")] private static extern IntPtr CreatePopupMenu();
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool AppendMenu(IntPtr menu, uint flags, IntPtr id, string text);
+        [DllImport("user32.dll")] private static extern bool SetMenuDefaultItem(IntPtr menu, uint item, uint byPosition);
+        [DllImport("user32.dll")] private static extern bool DestroyMenu(IntPtr menu);
+        [DllImport("user32.dll")] private static extern int TrackPopupMenuEx(IntPtr menu, uint flags, int x, int y, IntPtr hWnd, IntPtr parameters);
+        [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT point);
+        [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
         [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern ushort RegisterClassEx(ref WNDCLASSEX wc);
         [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         private static extern IntPtr CreateWindowEx(int exStyle, string className, string windowName, int style,

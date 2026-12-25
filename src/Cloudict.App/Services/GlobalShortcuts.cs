@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using Cloudict.Abstractions;
 
 namespace Cloudict.App.Services
@@ -22,28 +24,39 @@ namespace Cloudict.App.Services
         public bool IsSupported => _hotkeys.IsSupported;
 
         /// <summary>
-        /// Re-registers both shortcuts from current settings. Safe to call repeatedly.
+        /// Re-registers every shortcut from current settings: start, stop, and one for each model the
+        /// user gave one, while the offline engine is in use. Safe to call repeatedly.
         ///
-        /// <para>The two do one thing each: the first starts, the second stops. The first used to
+        /// <para>Start and stop do one thing each: the first starts, the second stops. The first used to
         /// toggle, which meant its meaning depended on state the user could not see — and when the
         /// page had quietly switched the microphone off, "start" was read as "stop" and it took two
         /// presses to get listening again. There is a dedicated stop shortcut; start can just
         /// start.</para>
         /// </summary>
-        public void Apply(AppSettings settings, Action onStart, Action onStop)
+        /// <returns>The shortcuts the system refused, because another program already has them.</returns>
+        public IReadOnlyList<string> Apply(AppSettings settings, Action onStart, Action onStop, Action<ModelShortcut> onModel)
         {
-            if (settings == null || !_hotkeys.IsSupported) return;
+            _refused.Clear();
+            if (settings == null || !_hotkeys.IsSupported) return _refused;
 
             _hotkeys.UnregisterAll();
 
-            if (!settings.GlobalShortcutEnabled) return;
+            if (!settings.GlobalShortcutEnabled) return _refused;
 
             Register(settings.ShortcutKey ?? "A",
                      settings.ShortcutCtrl, settings.ShortcutShift, settings.ShortcutAlt, onStart);
 
             Register(settings.StopShortcutKey ?? "S",
                      settings.StopShortcutCtrl, settings.StopShortcutShift, settings.StopShortcutAlt, onStop);
+
+            if (Speech.SpeechEngines.IsOffline(settings.SpeechEngine))
+                foreach (var model in settings.ModelShortcuts ?? Enumerable.Empty<ModelShortcut>())
+                    Register(model.Key, model.Ctrl, model.Shift, model.Alt, () => onModel(model));
+
+            return _refused;
         }
+
+        private readonly List<string> _refused = new();
 
         private void Register(string keyName, bool ctrl, bool shift, bool alt, Action handler)
         {
@@ -56,8 +69,17 @@ namespace Cloudict.App.Services
             if (!binding.IsValid) return;
 
             if (!_hotkeys.Register(binding, handler))
+            {
                 Debug.WriteLine($"[GlobalShortcuts] {binding} was refused — most likely already claimed");
+                _refused.Add(Describe(binding));
+            }
         }
+
+        private static string Describe(HotkeyBinding binding) => string.Join("+",
+            new[] { KeyModifiers.Control, KeyModifiers.Alt, KeyModifiers.Meta, KeyModifiers.Shift }
+                .Where(m => binding.Modifiers.HasFlag(m))
+                .Select(m => m == KeyModifiers.Control ? "Ctrl" : m == KeyModifiers.Meta ? "Command" : m.ToString())
+                .Append(KeyNames.ToDisplayName(binding.Key)));
 
         /// <summary>
         /// What the setting stored as "Alt" means on this system.

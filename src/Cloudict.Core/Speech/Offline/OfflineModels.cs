@@ -1,33 +1,59 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Cloudict.Speech.Offline
 {
-    /// <summary>One file of the offline recognizer: what it is called once unpacked, and the
-    /// compressed download it comes from.</summary>
+    /// <summary>One file of the offline recognizer: what it is called on disk, and the download it
+    /// comes from.</summary>
     public sealed class OfflineModelFile
     {
-        public OfflineModelFile(string fileName, long downloadBytes, string sha256)
+        /// <param name="fileName">Its name on disk, unpacked.</param>
+        /// <param name="downloadBytes">Size of the download.</param>
+        /// <param name="sha256">SHA-256 of the download.</param>
+        /// <param name="url">Where it is, when not among tinyasr's own models. Unpacked if it ends in .gz.</param>
+        public OfflineModelFile(string fileName, long downloadBytes, string sha256, string url = null)
         {
             FileName = fileName;
             DownloadBytes = downloadBytes;
             Sha256 = sha256;
+            Url = url ?? OfflineModels.Source + fileName + ".gz";
         }
 
         public string FileName { get; }
 
-        /// <summary>Size of the gzip download.</summary>
         public long DownloadBytes { get; }
 
-        /// <summary>SHA-256 of the gzip download.</summary>
         public string Sha256 { get; }
 
-        public string DownloadName => FileName + ".gz";
+        public string Url { get; }
+
+        public bool IsCompressed => Url.EndsWith(".gz", StringComparison.Ordinal);
+    }
+
+    /// <summary>A model as the user chooses it: what it is good at, for one dictation language.</summary>
+    public sealed class OfflineModel
+    {
+        internal OfflineModel(string id, OfflineModelFile file)
+        {
+            Id = id;
+            File = file;
+        }
+
+        /// <summary>Kept in the settings, so it names the purpose and not the file: a better model for
+        /// the same purpose can take its place.</summary>
+        public string Id { get; }
+
+        public OfflineModelFile File { get; }
+
+        /// <summary>Localization keys of its name and of a line on when to choose it.</summary>
+        public string NameKey => $"Offline_Variant_{Id}";
+        public string HintKey => $"Offline_Variant_{Id}_Hint";
     }
 
     /// <summary>
     /// The language models of tinyasr, the on-device recognizer Telegram's apps use, for the
-    /// languages Cloudict offers as dictation languages.
+    /// languages Cloudict offers as dictation languages. Persian has a choice of them.
     ///
     /// <para>Pinned to one commit of the project and verified by hash: the models and the engine
     /// built into <c>cloudict-asr</c> must match, and a download that was cut short or altered on
@@ -47,6 +73,18 @@ namespace Cloudict.Speech.Offline
 
         private static readonly OfflineModelFile Persian = new("fa.tzf", 35_815_700,
             "aaec798b1752cac92070a21f76ade1eb5773d118990345006f92891978a81514");
+
+        // Trained for Persian and English together. Where a word could be written either way it leans to
+        // formal Persian ("را", "کنند"), at half the processing: on 22,000 read words it wrote a formal
+        // word in its spoken form 10 times, against 18 for the one above.
+        private static readonly OfflineModelFile PersianFormal = new("en-fa.tzf", 30_111_631,
+            "026ec5da9f9eede7619f2c18e1fe2766a389dd6368f998572d2edc7cb9e36411");
+
+        // Shenava Rizeh, a community fine-tune of the one above for everyday speech. Fewest errors on
+        // podcast conversation: 13.8% of words, against 15.8% and 15.2%. Also half the processing.
+        private static readonly OfflineModelFile PersianConversational = new("shenava-rizeh-v1.6.tzf", 34_619_127,
+            "df181fd7664592c013d0b8346f41331be16c50ddc7ddea8c38bbc3abe9965fc1",
+            "https://huggingface.co/Reza2kn/Shenava-Rizeh-v1.6/resolve/ba40e475ebb59484ef5ffbfdd7cb030848525e34/shenava-rizeh-v1.6.tzf");
 
         private static readonly OfflineModelFile Arabic = new("ar.tzf", 31_288_207,
             "5fe1ead077de58c3ad899b9ca8f25bf64797872ca8f8a380d41a8ed927e8cbb4");
@@ -78,21 +116,32 @@ namespace Cloudict.Speech.Offline
         private static readonly OfflineModelFile Korean = new("ko.tzf", 37_771_646,
             "90628502ceb88b0d06f7d47a0d01f2a2c5be7ff5df940050c8a58837396a24f0");
 
-        private static readonly Dictionary<string, OfflineModelFile> ByLanguage =
+        public const string Standard = "Standard";
+        public const string Formal = "Formal";
+        public const string Conversational = "Conversational";
+
+        private static OfflineModel[] Only(OfflineModelFile file) => new[] { new OfflineModel(Standard, file) };
+
+        private static readonly Dictionary<string, OfflineModel[]> ByLanguage =
             new(StringComparer.OrdinalIgnoreCase)
             {
-                ["en"] = EnRuUk, ["ru"] = EnRuUk, ["uk"] = EnRuUk,
-                ["fa"] = Persian,
-                ["ar"] = Arabic,
-                ["fr"] = FrDe, ["de"] = FrDe,
-                ["es"] = EnEsItPt, ["it"] = EnEsItPt, ["pt"] = EnEsItPt,
-                ["tr"] = TrAz,
-                ["nl"] = Nordic, ["sv"] = Nordic,
-                ["pl"] = PlCsSk,
-                ["hi"] = HiMrUr,
-                ["zh"] = Chinese,
-                ["ja"] = Japanese,
-                ["ko"] = Korean,
+                ["en"] = Only(EnRuUk), ["ru"] = Only(EnRuUk), ["uk"] = Only(EnRuUk),
+                ["fa"] = new[]
+                {
+                    new OfflineModel(Standard, Persian),
+                    new OfflineModel(Formal, PersianFormal),
+                    new OfflineModel(Conversational, PersianConversational)
+                },
+                ["ar"] = Only(Arabic),
+                ["fr"] = Only(FrDe), ["de"] = Only(FrDe),
+                ["es"] = Only(EnEsItPt), ["it"] = Only(EnEsItPt), ["pt"] = Only(EnEsItPt),
+                ["tr"] = Only(TrAz),
+                ["nl"] = Only(Nordic), ["sv"] = Only(Nordic),
+                ["pl"] = Only(PlCsSk),
+                ["hi"] = Only(HiMrUr),
+                ["zh"] = Only(Chinese),
+                ["ja"] = Only(Japanese),
+                ["ko"] = Only(Korean),
             };
 
         /// <summary>The base language of a dictation code: "fa" for "fa-IR".</summary>
@@ -103,8 +152,20 @@ namespace Cloudict.Speech.Offline
             return (separator < 0 ? code : code[..separator]).Trim().ToLowerInvariant();
         }
 
-        /// <summary>The model for a dictation language, or null when there is none.</summary>
-        public static OfflineModelFile ForLanguage(string code) =>
-            ByLanguage.TryGetValue(BaseLanguage(code), out var model) ? model : null;
+        /// <summary>The models for a dictation language, the usual one first. Empty when there is none.</summary>
+        public static IReadOnlyList<OfflineModel> For(string code) =>
+            ByLanguage.TryGetValue(BaseLanguage(code), out var models) ? models : Array.Empty<OfflineModel>();
+
+        /// <summary>A language's model by its id; the usual one when the id is not one of its own. Null
+        /// when the language has no model.</summary>
+        public static OfflineModel Find(string code, string id)
+        {
+            var models = For(code);
+            return models.FirstOrDefault(m => m.Id == id) ?? models.FirstOrDefault();
+        }
+
+        /// <summary>The model the settings call for: the chosen one of the dictation language.</summary>
+        public static OfflineModel Active(AppSettings settings) =>
+            Find(settings?.TypingLanguage, settings?.OfflineModelIdFor(settings.TypingLanguage));
     }
 }

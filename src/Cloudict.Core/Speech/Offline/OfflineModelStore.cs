@@ -23,18 +23,15 @@ namespace Cloudict.Speech.Offline
 
         private readonly HttpClient _http;
         private readonly SemaphoreSlim _downloading = new(1, 1);
-        private readonly Func<string, OfflineModelFile> _modelFor;
         private readonly OfflineModelFile _vad;
 
         public OfflineModelStore(string directory, HttpMessageHandler handler = null)
-            : this(directory, handler, OfflineModels.ForLanguage, OfflineModels.Vad)
+            : this(directory, handler, OfflineModels.Vad)
         {
         }
 
-        internal OfflineModelStore(string directory, HttpMessageHandler handler,
-            Func<string, OfflineModelFile> modelFor, OfflineModelFile vad)
+        internal OfflineModelStore(string directory, HttpMessageHandler handler, OfflineModelFile vad)
         {
-            _modelFor = modelFor;
             _vad = vad;
             Folder = directory ?? throw new ArgumentNullException(nameof(directory));
             _http = handler == null ? new HttpClient() : new HttpClient(handler);
@@ -49,42 +46,31 @@ namespace Cloudict.Speech.Offline
 
         public string PathOf(OfflineModelFile file) => Path.Combine(Folder, file.FileName);
 
-        /// <summary>The model a language uses, or null when there is none.</summary>
-        public OfflineModelFile ModelFor(string language) => _modelFor(language);
-
         public OfflineModelFile Vad => _vad;
 
-        public bool IsInstalled(string language)
-        {
-            var model = ModelFor(language);
-            return model != null && File.Exists(PathOf(model)) && File.Exists(PathOf(Vad));
-        }
+        public bool IsInstalled(OfflineModelFile model) =>
+            model != null && File.Exists(PathOf(model)) && File.Exists(PathOf(Vad));
 
-        /// <summary>What a download for this language would fetch, in bytes; zero when it is installed.</summary>
-        public long BytesToDownload(string language) => Missing(language).Sum(f => f.DownloadBytes);
+        /// <summary>What a download of this model would fetch, in bytes; zero when it is installed.</summary>
+        public long BytesToDownload(OfflineModelFile model) => Missing(model).Sum(f => f.DownloadBytes);
 
-        private IEnumerable<OfflineModelFile> Missing(string language)
-        {
-            var model = ModelFor(language);
-            if (model == null) return Enumerable.Empty<OfflineModelFile>();
-            return new[] { Vad, model }.Where(f => !File.Exists(PathOf(f)));
-        }
+        private IEnumerable<OfflineModelFile> Missing(OfflineModelFile model) =>
+            new[] { Vad, model }.Where(f => !File.Exists(PathOf(f)));
 
         /// <summary>
-        /// Downloads whatever the language still needs, reporting progress from 0 to 1. Throws on
+        /// Downloads whatever the model still needs, reporting progress from 0 to 1. Throws on
         /// failure and on cancellation; nothing half-done is left behind.
         /// </summary>
-        public async Task DownloadAsync(string language, IProgress<double> progress = null,
+        public async Task DownloadAsync(OfflineModelFile model, IProgress<double> progress = null,
             CancellationToken cancel = default)
         {
-            if (ModelFor(language) == null)
-                throw new NotSupportedException($"No offline model for '{language}'.");
+            ArgumentNullException.ThrowIfNull(model);
 
             await _downloading.WaitAsync(cancel).ConfigureAwait(false);
             try
             {
                 Directory.CreateDirectory(Folder);
-                var files = Missing(language).ToList();
+                var files = Missing(model).ToList();
                 long total = files.Sum(f => f.DownloadBytes);
                 long done = 0;
 
@@ -108,7 +94,7 @@ namespace Cloudict.Speech.Offline
         private async Task FetchAsync(OfflineModelFile file, Action<long> received, CancellationToken cancel)
         {
             var target = PathOf(file);
-            var compressed = target + ".gz.part";
+            var download = target + ".download.part";
             var unpacked = target + ".part";
 
             try
@@ -116,13 +102,13 @@ namespace Cloudict.Speech.Offline
                 using var stall = CancellationTokenSource.CreateLinkedTokenSource(cancel);
                 stall.CancelAfter(StallTimeout);
 
-                using (var response = await _http.GetAsync(OfflineModels.Source + file.DownloadName,
+                using (var response = await _http.GetAsync(file.Url,
                            HttpCompletionOption.ResponseHeadersRead, stall.Token).ConfigureAwait(false))
                 {
                     response.EnsureSuccessStatusCode();
                     using var body = await response.Content.ReadAsStreamAsync(stall.Token).ConfigureAwait(false);
                     using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                    using (var output = new FileStream(compressed, FileMode.Create, FileAccess.Write))
+                    using (var output = new FileStream(download, FileMode.Create, FileAccess.Write))
                     {
                         var buffer = new byte[64 * 1024];
                         long bytes = 0;
@@ -138,38 +124,40 @@ namespace Cloudict.Speech.Offline
                         }
 
                         if (bytes != file.DownloadBytes)
-                            throw new InvalidDataException($"{file.DownloadName} arrived incomplete or altered.");
+                            throw new InvalidDataException($"{file.FileName} arrived incomplete or altered.");
                     }
 
                     var actual = Convert.ToHexString(hash.GetHashAndReset());
                     if (!string.Equals(actual, file.Sha256, StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidDataException($"{file.DownloadName} failed its checksum.");
+                        throw new InvalidDataException($"{file.FileName} failed its checksum.");
                 }
 
-                using (var input = new GZipStream(File.OpenRead(compressed), CompressionMode.Decompress))
-                using (var output = File.Create(unpacked))
-                    await input.CopyToAsync(output, cancel).ConfigureAwait(false);
+                if (file.IsCompressed)
+                {
+                    using (var input = new GZipStream(File.OpenRead(download), CompressionMode.Decompress))
+                    using (var output = File.Create(unpacked))
+                        await input.CopyToAsync(output, cancel).ConfigureAwait(false);
+                }
 
-                File.Move(unpacked, target, overwrite: true);
+                File.Move(file.IsCompressed ? unpacked : download, target, overwrite: true);
             }
             catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
             {
-                throw new TimeoutException($"The download of {file.DownloadName} stalled.");
+                throw new TimeoutException($"The download of {file.FileName} stalled.");
             }
             finally
             {
-                TryDelete(compressed);
+                TryDelete(download);
                 TryDelete(unpacked);
             }
         }
 
         /// <summary>
-        /// Removes a language's model, and the voice-activity model once nothing else is installed.
-        /// Models shared between languages go for all of them.
+        /// Removes a model, and the voice-activity model once nothing else is installed. A model shared
+        /// between languages goes for all of them.
         /// </summary>
-        public void Delete(string language)
+        public void Delete(OfflineModelFile model)
         {
-            var model = ModelFor(language);
             if (model == null) return;
 
             TryDelete(PathOf(model));

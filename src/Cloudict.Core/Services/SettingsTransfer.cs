@@ -118,6 +118,9 @@ public static class SettingsTransfer
             settings.TextBoxAriaLabels.Any(string.IsNullOrWhiteSpace) ||
             settings.TextBoxClassSelectors.Any(string.IsNullOrWhiteSpace))
             throw new InvalidDataException("Invalid settings.");
+        if (settings.OfflineModelChoices == null || settings.OfflineModelChoices.Any(c => !Language(c.Key) || c.Value == null) ||
+            settings.ModelShortcuts == null || settings.ModelShortcuts.Any(s => s == null || !Language(s.Language) || s.Model == null || s.Key == null))
+            throw new InvalidDataException("Invalid model settings.");
         ValidateCommands(settings.VoiceCommandSets);
         if (settings.VoiceCommands == null) throw new InvalidDataException("Missing legacy command list.");
         ValidateCommands(new Dictionary<string, List<VoiceCommand>> { ["fa"] = settings.VoiceCommands });

@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Avalonia.Media;
+using Avalonia.Threading;
 using Cloudict.App.Views;
 
 namespace Cloudict.App
@@ -31,7 +32,19 @@ namespace Cloudict.App
 
             if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
             {
-                desktop.MainWindow = new MainWindow();
+                var window = new MainWindow();
+                if (Program.StartsInTray(desktop.Args))
+                {
+                    // Avalonia shows the main window it finds when it starts, so it is given this one
+                    // a moment later.
+                    window.StartInTray();
+                    Dispatcher.UIThread.Post(() => desktop.MainWindow = window);
+                }
+                else
+                {
+                    desktop.MainWindow = window;
+                }
+
                 desktop.ShutdownRequested += (_, __) => AppServices.Shutdown();
             }
 

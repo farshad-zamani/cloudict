@@ -1,4 +1,5 @@
 using System.Linq;
+using Cloudict.Speech.Offline;
 
 namespace Cloudict.App.Services
 {
@@ -19,5 +20,11 @@ namespace Cloudict.App.Services
         /// <summary>The language's own name, for use inside a sentence.</summary>
         public static string Name(string code) =>
             All.FirstOrDefault(l => l.Code == code).Label?.Split(" — ")[0] ?? code;
+
+        /// <summary>A model's name: its language, and what it is for where the language has several.</summary>
+        public static string ModelName(string language, OfflineModel model) =>
+            model == null || OfflineModels.For(language).Count < 2
+                ? Name(language)
+                : $"{Name(language)} — {Loc.Get(model.NameKey)}";
     }
 }

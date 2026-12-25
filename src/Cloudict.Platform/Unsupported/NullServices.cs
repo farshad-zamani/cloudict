@@ -55,6 +55,14 @@ namespace Cloudict.Platform.Unsupported
         public long ForegroundWindowId() => 0;
     }
 
+    internal sealed class NullAutoStart : IAutoStart
+    {
+        public bool IsSupported => false;
+        public bool IsEnabled => false;
+        public void Set(bool enabled) { }
+        public void Refresh() { }
+    }
+
     internal sealed class NullKeyboardLayout : IKeyboardLayout
     {
         public bool IsSupported => false;

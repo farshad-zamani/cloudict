@@ -27,6 +27,7 @@ namespace Cloudict.Speech.Offline
         private readonly OfflineModelStore _store;
         private readonly Func<AppSettings> _settings;
         private readonly Func<IAsrHost> _launch;
+        private readonly Func<AppSettings, OfflineModelFile> _modelFor;
 
         private readonly SemaphoreSlim _gate = new(1, 1);
         private readonly object _sync = new();
@@ -34,6 +35,7 @@ namespace Cloudict.Speech.Offline
 
         private IAsrHost _host;
         private string _loadedLanguage;
+        private OfflineModelFile _loadedModel;
         private volatile bool _ready;
         private volatile bool _listening;
         private volatile bool _wanted;          // the user wants the microphone on
@@ -49,15 +51,17 @@ namespace Cloudict.Speech.Offline
         /// <param name="helperPath">The <c>cloudict-asr</c> executable.</param>
         /// <param name="settings">Current settings.</param>
         public OfflineSpeechEngine(OfflineModelStore store, string helperPath, Func<AppSettings> settings)
-            : this(store, settings, () => new AsrProcess(helperPath))
+            : this(store, settings, () => new AsrProcess(helperPath), s => OfflineModels.Active(s)?.File)
         {
         }
 
-        internal OfflineSpeechEngine(OfflineModelStore store, Func<AppSettings> settings, Func<IAsrHost> launch)
+        internal OfflineSpeechEngine(OfflineModelStore store, Func<AppSettings> settings, Func<IAsrHost> launch,
+            Func<AppSettings, OfflineModelFile> modelFor)
         {
             _store = store ?? throw new ArgumentNullException(nameof(store));
             _settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _launch = launch ?? throw new ArgumentNullException(nameof(launch));
+            _modelFor = modelFor ?? throw new ArgumentNullException(nameof(modelFor));
         }
 
         public event EventHandler<EngineStatusEventArgs> StatusChanged;
@@ -90,19 +94,20 @@ namespace Cloudict.Speech.Offline
 
         private async Task<bool> PrepareAsync(CancellationToken ct)
         {
-            var language = OfflineModels.BaseLanguage(_settings()?.TypingLanguage);
-            if (_ready && _host is { HasExited: false } && _loadedLanguage == language
-                && _store.IsInstalled(language))
+            var settings = _settings();
+            var language = OfflineModels.BaseLanguage(settings?.TypingLanguage);
+            var model = _modelFor(settings);
+            if (_ready && _host is { HasExited: false } && _loadedLanguage == language && _loadedModel == model
+                && _store.IsInstalled(model))
                 return true;
 
-            var model = _store.ModelFor(language);
             if (model == null)
             {
                 Report("Offline_St_NoModelForLanguage");
                 return false;
             }
 
-            if (!_store.IsInstalled(language))
+            if (!_store.IsInstalled(model))
             {
                 Shutdown();                 // a deleted model is not used from memory either
                 Report("Offline_St_ModelMissing");
@@ -141,6 +146,7 @@ namespace Cloudict.Speech.Offline
             }
 
             _loadedLanguage = language;
+            _loadedModel = model;
             SetReady(true);
             Report("Offline_St_Ready");
             return true;
@@ -157,7 +163,7 @@ namespace Cloudict.Speech.Offline
                 {
                     _taken = 0;
                     _transcript.Reset();
-                    _transcript.KeepPunctuation = _settings()?.OfflinePunctuation != false;
+                    _transcript.KeepPunctuation = _settings()?.AutoPunctuation == true;
                 }
 
                 _lastError = _lastDetail = null;

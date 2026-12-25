@@ -29,8 +29,10 @@ No paid API either way.
 
 - **Speak and it types** — into any app, with the text shown live as you talk. Smooth and natural,
   much like voice-to-text in Telegram.
-- **Smart punctuation** — the AI adds periods, commas and question marks by itself; turn it off if
-  you prefer to say them.
+- **Switch with one key** — give each language's AI model its own shortcut and change languages
+  while you work. Some languages offer several models, such as formal and conversational.
+- **Punctuation your way** — say the marks, or let the AI add periods, commas and question marks by
+  itself (*Settings → Speech Engine*).
 - **Voice commands** — say a word to insert a mark or a ready-made text, press Enter, Tab or any
   shortcut, delete words, or switch the keyboard language.
 - **Private and offline** — download your language once (about 30–40 MB) and dictate without any
@@ -55,10 +57,11 @@ key or shortcut (Enter, Tab, Ctrl+Alt+S, …), or switch the keyboard language.
 - 🖥️ **Windows, Linux and macOS** — one application, one interface, three systems.
 - 🌍 **18 dictation languages** — pick your speech/typing language from Settings
   (English, Persian, Arabic, French, German, Spanish, Russian, Hindi, Chinese, and more).
-- 🤖 **On-device AI** — offline recognition with automatic punctuation.
+- 🤖 **On-device AI** — offline recognition, a choice of models, optional automatic punctuation.
 - 🌐 **Bilingual UI** — English by default, Persian selectable (and easy to add more
   languages). Full RTL/LTR support.
 - ⌨️ **Global hotkeys** — `Ctrl+Alt+A` to start, `Ctrl+Alt+S` to stop (configurable).
+- 🚀 **Always ready** — starts with your computer and waits in the system tray, if you like.
 - 🗣️ **Voice commands** — punctuation, text snippets, keyboard-language switching and shortcuts
   with multiple modifiers.
 - 🎙️ **Optional continuous listening** — keep Google Translate listening automatically, or restart it yourself.
@@ -318,6 +321,7 @@ cursor position** off and the words gather in the *Final text* box.
 |---------|--------|
 | `cloudict --toggle` | Start or stop dictation in the running instance |
 | `cloudict --start` / `--stop` | Start or stop explicitly |
+| `cloudict --quit` | Close the running instance |
 | `cloudict --diagnose` | Print what this system supports, and where Chrome and the driver were found |
 | `cloudict --version` | Print the version |
 
@@ -438,7 +442,8 @@ Created by **Farshad Zamani** — [cloudtart.com](https://cloudtart.com).
 Available for website design and software projects worldwide.
 
 Offline recognition uses [TinyASR](https://github.com/dkaraush/tinyasr) and its language models
-(GPL-3.0; trained mainly on [YODAS](https://huggingface.co/datasets/espnet/yodas3), CC BY 3.0) and
+(GPL-3.0; trained mainly on [YODAS](https://huggingface.co/datasets/espnet/yodas3), CC BY 3.0),
+[Shenava](https://huggingface.co/Reza2kn/Shenava-Rizeh-v1.6) for conversational Persian (GPL-3.0) and
 [Silero VAD](https://github.com/snakers4/silero-vad) (MIT).
 
 ## License

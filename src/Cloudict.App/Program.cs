@@ -1,9 +1,11 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using Avalonia;
+using Cloudict.Abstractions;
 using Cloudict.App.Services;
 
 namespace Cloudict.App
@@ -27,12 +29,22 @@ namespace Cloudict.App
 
                 var command = SingleInstance.ParseCommand(args);
 
+                if (command == InstanceCommand.Quit)
+                {
+                    if (SingleInstance.TrySend(command)) WaitForOthersToExit();
+                    return 0;
+                }
+
                 // A verb is a message for the running instance, never a reason to start a new one.
                 if (command != InstanceCommand.None)
                     return SingleInstance.TrySend(command) ? 0 : 1;
 
                 if (!SingleInstance.TryAcquire())
                 {
+                    // Started with the computer while already running: nothing to do, and nobody asked
+                    // to see the window.
+                    if (StartsInTray(args)) return 0;
+
                     // Already running: surface that instance instead of starting a second.
                     LetTheRunningInstanceComeForward();
                     SingleInstance.TrySend(InstanceCommand.Show);
@@ -49,6 +61,31 @@ namespace Cloudict.App
             finally
             {
                 SingleInstance.Release();
+            }
+        }
+
+        /// <summary>Whether this launch should stay in the system tray, as when started with the computer.</summary>
+        public static bool StartsInTray(string[] args) =>
+            args != null && args.Contains(AutoStartArgument.InTray, StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Lets <c>--quit</c> return only when the running Cloudict is really gone, so that an
+        /// uninstaller can remove its files straight after.
+        /// </summary>
+        private static void WaitForOthersToExit()
+        {
+            using var self = Process.GetCurrentProcess();
+            foreach (var other in Process.GetProcessesByName(self.ProcessName))
+            {
+                using (other)
+                {
+                    try
+                    {
+                        if (other.Id != self.Id && other.MainModule?.FileName == Environment.ProcessPath)
+                            other.WaitForExit(TimeSpan.FromSeconds(20));
+                    }
+                    catch (Exception ex) { Debug.WriteLine($"[Program] waiting for exit: {ex.Message}"); }
+                }
             }
         }
 

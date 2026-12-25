@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace Cloudict.Abstractions
 {
@@ -21,5 +22,17 @@ namespace Cloudict.Abstractions
 
         /// <summary>Sets the hover text, e.g. to reflect whether dictation is running.</summary>
         void SetTooltip(string text);
+
+        /// <summary>
+        /// What a right-click on the icon offers. Asked for each time the menu opens, so it shows the
+        /// state of that moment. The items are invoked on a background thread.
+        /// </summary>
+        /// <param name="items">The entries, top to bottom; null stands for a separator. The first is
+        /// what a click on the icon does.</param>
+        /// <param name="rightToLeft">Lay the menu out for a right-to-left language.</param>
+        void SetMenu(Func<IReadOnlyList<TrayMenuItem>> items, bool rightToLeft);
     }
+
+    /// <summary>One entry of the tray icon's menu.</summary>
+    public sealed record TrayMenuItem(string Text, Action Invoke);
 }

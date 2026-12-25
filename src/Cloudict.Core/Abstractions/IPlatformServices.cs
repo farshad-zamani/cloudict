@@ -186,6 +186,9 @@ namespace Cloudict.Abstractions
         /// </summary>
         ITrayPresence TrayPresence { get; }
 
+        /// <summary>Starts Cloudict with the computer. Never null; may report itself unsupported.</summary>
+        IAutoStart AutoStart { get; }
+
         /// <summary>
         /// Reads what precedes the caret in the application being typed into. Never null; on a
         /// platform that cannot ask, every probe reports unknown.

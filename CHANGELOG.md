@@ -8,6 +8,23 @@ project aims to follow [Semantic Versioning](https://semver.org/).
 > over a long period before being published as free, open-source software. The entries below
 > document the public releases.
 
+## [3.3.56] – 2026-12-25
+
+### Added
+- A shortcut of its own for each AI model, in all 18 languages: press it in any app to switch
+  language and go on speaking.
+- More AI models to choose from, starting with Persian: Standard, Formal and Conversational.
+- Start Cloudict with the computer, quietly in the system tray.
+- A right-click menu on the tray icon: start or stop dictation, open the settings, quit.
+
+### Changed
+- With the tray option on, closing the window keeps Cloudict running in the tray.
+- Automatic punctuation is now off by default. Turn it on in Settings → Speech Engine.
+
+### Fixed
+- The last word before a pause is no longer typed twice with the offline AI.
+- Bug fixes and improvements.
+
 ## [3.3.55] – 2026-12-16
 
 ### Added

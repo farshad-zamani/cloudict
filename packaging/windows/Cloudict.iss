@@ -16,7 +16,7 @@
 #endif
 ; The .NET app host has a four-part numeric version. Drop only its final revision,
 ; so installer metadata and filename always follow the binary actually packaged.
-#define MyAppVersion RemoveFileExt(GetFileVersion(AddBackslash(MyPublishDir) + MyAppExeName))
+#define MyAppVersion RemoveFileExt(GetVersionNumbersString(AddBackslash(MyPublishDir) + MyAppExeName))
 #define MyIcon           "..\..\src\Cloudict.App\Assets\app-icon.ico"
 
 [Setup]
@@ -113,6 +113,18 @@ Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
+[Registry]
+; Cloudict writes this itself when the user asks it to start with Windows; it goes with the program.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Cloudict"; Flags: dontcreatekey uninsdeletevalue
+
+[UninstallRun]
+; Cloudict often runs unseen in the tray, and a running program cannot be removed.
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--quit"; Flags: waituntilterminated skipifdoesntexist; RunOnceId: "QuitCloudict"
+
+[UninstallDelete]
+; An upgrade empties the folder first, and with it the record that Setup had created it.
+Type: dirifempty; Name: "{app}"
+
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent runascurrentuser
 
@@ -142,7 +154,12 @@ begin
   begin
     if ForceDirectories(NewDir) then
     begin
+// The same function; newer compilers know it by another name.
+#if Ver >= 0x06070300
+      if CopyFile(OldSettings, NewSettings, False) then
+#else
       if FileCopy(OldSettings, NewSettings, False) then
+#endif
         Log('Migrated settings.json out of the install folder before cleaning it.')
       else
         Log('Could not migrate settings.json; continuing.');

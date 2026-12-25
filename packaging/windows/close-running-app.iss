@@ -20,6 +20,8 @@ function CloudictWindowProcess(Window: HWND; var ProcessId: Cardinal): Cardinal;
   external 'GetWindowThreadProcessId@user32.dll stdcall';
 function CloudictWindowText(Window: HWND; Text: String; MaxCount: Integer): Integer;
   external 'GetWindowTextW@user32.dll stdcall';
+function RegisterCloudictMessage(Name: String): Cardinal;
+  external 'RegisterWindowMessageW@user32.dll stdcall';
 function OpenCloudictProcess(Access: Cardinal; Inherit: Boolean; ProcessId: Cardinal): THandle;
   external 'OpenProcess@kernel32.dll stdcall';
 function CloudictProcessPath(Process: THandle; Flags: Cardinal; Path: String; var Size: Cardinal): Boolean;
@@ -115,6 +117,9 @@ begin
         if ProcessId = CloudictWindows[I].ProcessId then
         begin
           Log('Requesting normal Cloudict shutdown before checking files in use.');
+          // Since 3.3.56 closing the window may only send Cloudict to the tray, so it is asked to
+          // quit in words of its own. Older versions ignore that and close as they always did.
+          PostMessage(CloudictWindows[I].Window, RegisterCloudictMessage('Cloudict.Quit'), 0, 0);
           PostMessage(CloudictWindows[I].Window, $0010, 0, 0); { WM_CLOSE }
         end;
       end;

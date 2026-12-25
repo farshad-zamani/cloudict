@@ -13,6 +13,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Cloudict.App.Services;
 using Cloudict.Services;
+using Cloudict.Speech.Offline;
 
 namespace Cloudict.App.Views
 {
@@ -53,9 +54,11 @@ namespace Cloudict.App.Views
             {
                 ChkToggleCtrl.Content = ChkStopCtrl.Content = "⌃ Control";
                 ChkToggleAlt.Content = ChkStopAlt.Content = "⌘ Command";
-                ChkMinimizeToTray.IsVisible = false;
+                ChkMinimizeToTray.IsVisible = TxtMinimizeToTrayHint.IsVisible = false;
                 TxtMacShortcutNote.IsVisible = true;
             }
+
+            ChkStartWithSystem.IsVisible = TxtStartWithSystemHint.IsVisible = AppServices.Platform.AutoStart.IsSupported;
 
             PopulateLanguages();
             PopulateFromSettings();
@@ -96,7 +99,10 @@ namespace Cloudict.App.Views
 
             RbOffline.IsChecked = Cloudict.Speech.SpeechEngines.IsOffline(_settings.SpeechEngine);
             RbGoogleTranslate.IsChecked = RbOffline.IsChecked != true;
-            ChkOfflinePunctuation.IsChecked = _settings.OfflinePunctuation;
+            ChkAutoPunctuation.IsChecked = _settings.AutoPunctuation;
+            PnlShortcuts.Children.Clear();
+            foreach (var shortcut in _settings.ModelShortcuts) AddShortcutRow(shortcut);
+            PnlModels.Children.Clear();     // rebuilt below for whatever language these settings have
             SelectByCode(CmbTypingLanguage, _settings.TypingLanguage, "en");
             SelectByCode(CmbUiLanguage, _settings.UILanguage, "en");
             SelectByCode(CmbHelperBrowser, Cloudict.Speech.HelperBrowsers.Normalise(_settings.HelperBrowser), Cloudict.Speech.HelperBrowsers.Auto);
@@ -111,6 +117,7 @@ namespace Cloudict.App.Views
             TxtClassSelectors.Text = string.Join(Environment.NewLine, _settings.TextBoxClassSelectors ?? new List<string>());
 
             ChkMinimizeToTray.IsChecked = _settings.MinimizeToTray;
+            ChkStartWithSystem.IsChecked = StartsWithSystem();
             ChkShowIndicator.IsChecked = _settings.ShowStatusIndicator;
             ChkOpenBrowserOnStartup.IsChecked = _settings.OpenBrowserOnStartup;
             ChkCheckForUpdates.IsChecked = _settings.CheckForUpdates;
@@ -136,15 +143,68 @@ namespace Cloudict.App.Views
             if (CardOffline == null || CardBrowser == null) return;     // still loading
 
             var offline = RbOffline.IsChecked == true;
-            CardOffline.IsVisible = offline;
+            CardOffline.IsVisible = CardModelShortcuts.IsVisible = offline;
             CardBrowser.IsVisible = !offline;
             TxtPriorityHint.Text = Loc.Get(offline
                 ? "Settings_PrioritizeSpeechHintOffline" : "Settings_PrioritizeSpeechHint");
 
-            if (offline)
+            if (offline) ShowModels(SelectedCode(CmbTypingLanguage, "en"));
+        }
+
+        /// <summary>Which language the model list was built for.</summary>
+        private string _modelsLanguage;
+
+        /// <summary>Lists the models of the dictation language, to choose, download and delete.</summary>
+        private void ShowModels(string language)
+        {
+            if (_modelsLanguage == language && PnlModels.Children.Count > 0) return;
+            _modelsLanguage = language;
+
+            var models = OfflineModels.For(language);
+            var chosen = OfflineModels.Find(language, _settings.OfflineModelIdFor(language));
+
+            PnlModels.Children.Clear();
+            foreach (var model in models.DefaultIfEmpty())
             {
-                ModelPanel.CanDelete = true;
-                ModelPanel.Show(AppServices.SpeechModels, SelectedCode(CmbTypingLanguage, "en"));
+                var panel = new OfflineModelPanel { CanDelete = true };
+                panel.Show(language, model, selectable: models.Count > 1);
+                panel.IsChosen = model == chosen;
+                panel.Chosen += (_, _) => _settings.ChooseOfflineModel(language, panel.Model.Id);
+                PnlModels.Children.Add(panel);
+            }
+        }
+
+        private void AddShortcutRow(ModelShortcut shortcut)
+        {
+            var row = new ModelShortcutRow(shortcut);
+            row.Removed += (_, _) => PnlShortcuts.Children.Remove(row);
+            PnlShortcuts.Children.Add(row);
+        }
+
+        private List<ModelShortcut> CollectShortcuts() =>
+            PnlShortcuts.Children.OfType<ModelShortcutRow>().Select(r => r.Shortcut).ToList();
+
+        private void OnAddModelShortcutClick(object sender, RoutedEventArgs e)
+        {
+            // The language's first model without a shortcut, on the first free number key.
+            var language = SelectedCode(CmbTypingLanguage, "en");
+            var existing = CollectShortcuts();
+            var model = OfflineModels.For(language).FirstOrDefault(m => !existing.Any(s => s.Language == language && s.Model == m.Id))
+                        ?? OfflineModels.Find(language, null);
+
+            AddShortcutRow(new ModelShortcut
+            {
+                Language = language, Model = model?.Id ?? OfflineModels.Standard, Key = ModelShortcut.FreeKey(existing)
+            });
+        }
+
+        private static bool StartsWithSystem()
+        {
+            try { return AppServices.Platform.AutoStart.IsEnabled; }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[SettingsWindow] startup entry: {ex.Message}");
+                return false;
             }
         }
 
@@ -331,12 +391,25 @@ namespace Cloudict.App.Views
             {
                 CollectEdits();
 
+                var problem = ModelShortcut.FirstProblem(_settings);
+                if (problem >= 0)
+                {
+                    ShowSaveResult(Loc.Get("Settings_ModelShortcut_Problem", problem + 1), success: false, persistent: true);
+                    return;
+                }
+
                 // Saving deliberately leaves the window open. Closing on save meant anyone
                 // adjusting two things in different tabs had to reopen Settings between them, and
                 // it threw away where they were. The window closes when the user says so.
                 if (AppServices.Settings.SaveSettings(_settings))
                 {
                     Saved = true;
+
+                    // Kept by the system, not in the settings file (see IAutoStart).
+                    var autoStart = AppServices.Platform.AutoStart;
+                    var wanted = ChkStartWithSystem.IsChecked == true;
+                    if (autoStart.IsSupported && autoStart.IsEnabled != wanted) autoStart.Set(wanted);
+
                     ShowSaveResult(Loc.Get("Settings_Saved"), success: true);
                 }
                 else
@@ -355,7 +428,8 @@ namespace Cloudict.App.Views
         {
             _settings.SpeechEngine = RbOffline.IsChecked == true
                 ? Cloudict.Speech.SpeechEngines.Offline : Cloudict.Speech.SpeechEngines.GoogleTranslate;
-            _settings.OfflinePunctuation = ChkOfflinePunctuation.IsChecked == true;
+            _settings.AutoPunctuation = ChkAutoPunctuation.IsChecked == true;
+            _settings.ModelShortcuts = CollectShortcuts();
             _settings.TypingLanguage = SelectedCode(CmbTypingLanguage, "en");
             _settings.UILanguage = SelectedCode(CmbUiLanguage, "en");
             _settings.HelperBrowser = SelectedCode(CmbHelperBrowser, Cloudict.Speech.HelperBrowsers.Auto);
@@ -460,6 +534,7 @@ namespace Cloudict.App.Views
             _settings.UILanguage = uiLanguage;
 
             PopulateFromSettings();
+            ChkStartWithSystem.IsChecked = false;
         }
 
         /// <summary>

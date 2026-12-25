@@ -24,8 +24,31 @@ namespace Cloudict
         /// </summary>
         public string SpeechEngine { get; set; } = "GoogleTranslate";
 
-        /// <summary>Whether the offline recognizer's punctuation is kept, as Telegram keeps it.</summary>
-        public bool OfflinePunctuation { get; set; } = true;
+        /// <summary>
+        /// Whether the offline recognizer's punctuation is kept. Off by default: it closes every
+        /// pause with a full stop, and someone dictating pauses in the middle of sentences.
+        ///
+        /// <para>Named anew in 3.3.56. The setting before it, OfflinePunctuation, was on by default
+        /// and is in every settings file from 3.3.55, whether or not its owner had chosen it.</para>
+        /// </summary>
+        public bool AutoPunctuation { get; set; }
+
+        /// <summary>The offline model chosen for each dictation language, by its id (see
+        /// <see cref="Speech.Offline.OfflineModels"/>). A language that is not here uses its usual one.</summary>
+        public Dictionary<string, string> OfflineModelChoices { get; set; } = new Dictionary<string, string>();
+
+        /// <summary>Global shortcuts that switch to an offline model and dictate with it.</summary>
+        public List<ModelShortcut> ModelShortcuts { get; set; } = new List<ModelShortcut>();
+
+        public string OfflineModelIdFor(string language) =>
+            OfflineModelChoices != null && OfflineModelChoices.TryGetValue(NormaliseLanguage(language), out var id) ? id : null;
+
+        /// <summary>Makes a model the one its language is dictated with.</summary>
+        public void ChooseOfflineModel(string language, string id)
+        {
+            OfflineModelChoices ??= new Dictionary<string, string>();
+            OfflineModelChoices[NormaliseLanguage(language)] = id;
+        }
 
         /// <summary>
         /// The language the user dictates in (BCP-47-ish code, e.g. "fa", "en", "ar").

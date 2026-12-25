@@ -287,7 +287,7 @@ fn start<'m>(
     realtime: bool,
 ) -> Result<Listening<'m>, capture::Failure> {
     let options = Options { beam: beam(), ..Options::default() };
-    let session = Session::new(models, &[lang], options);
+    let session = Session::new(models, lang, options).map_err(|e| ("model", e))?;
 
     let (capture, rate) = match file {
         Some(path) => {

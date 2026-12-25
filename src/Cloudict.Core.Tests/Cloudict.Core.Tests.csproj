@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Cloudict.Core\Cloudict.Core.csproj" />
+    <ProjectReference Include="..\Cloudict.Platform\Cloudict.Platform.csproj" />
   </ItemGroup>
 
 </Project>

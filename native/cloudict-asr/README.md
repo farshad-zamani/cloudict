@@ -8,6 +8,8 @@ It is a separate program with its own license. Cloudict itself is MIT; this fold
 `cloudict-asr` executable built from it, are **GPL-3.0-or-later** (see [LICENSE](LICENSE)),
 as tinyasr and its models are.
 
+tinyasr is included in [`tinyasr/`](tinyasr) with a few fixes, listed in its README.
+
 Third-party components: tinyasr (GPL-3.0-or-later), Silero VAD (MIT), cpal (Apache-2.0), serde
 and serde_json (MIT or Apache-2.0).
 

@@ -1,6 +1,6 @@
 using System;
-using System.Diagnostics;
-using System.Threading;
+using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Cloudict.App.Services;
@@ -10,102 +10,100 @@ namespace Cloudict.App.Views
 {
     public partial class OfflineModelPanel : UserControl
     {
-        private OfflineModelStore _store;
         private string _language;
-        private CancellationTokenSource _download;
-        private string _downloading;
-        private string _error;
+        private OfflineModel _model;
+        private bool _selectable;
 
-        public OfflineModelPanel() => InitializeComponent();
+        public OfflineModelPanel()
+        {
+            InitializeComponent();
+            AttachedToVisualTree += (_, _) => { AppServices.ModelDownloads.Changed += Refresh; Refresh(); };
+            DetachedFromVisualTree += (_, _) => AppServices.ModelDownloads.Changed -= Refresh;
+        }
 
         /// <summary>Whether an installed model can be removed from here.</summary>
         public bool CanDelete { get; set; }
 
-        public void Show(OfflineModelStore store, string language)
+        /// <summary>Whether there is nothing to show for a model that is ready to use.</summary>
+        public bool HideWhenInstalled { get; set; }
+
+        public OfflineModel Model => _model;
+
+        /// <summary>Whether the user picked this model among its language's.</summary>
+        public bool IsChosen
         {
-            if (language != _language) _error = null;
-            _store = store;
+            get => RbChosen.IsChecked == true;
+            set => RbChosen.IsChecked = value;
+        }
+
+        public event EventHandler Chosen;
+
+        /// <summary>Shows a language's model; null when the language has none.</summary>
+        /// <param name="selectable">One of several to pick from: shown with its name and purpose.</param>
+        public void Show(string language, OfflineModel model, bool selectable = false)
+        {
             _language = language;
+            _model = model;
+            _selectable = selectable && model != null;
+
+            RbChosen.IsVisible = TxtHint.IsVisible = _selectable;
+            TxtState.Margin = new Thickness(_selectable ? 28 : 0, 0, 0, 0);
+            if (_selectable)
+            {
+                RbChosen.GroupName = "offline-model";
+                RbChosen.Content = Loc.Get(model.NameKey);
+                TxtHint.Text = Loc.Get(model.HintKey);
+            }
+
             Refresh();
         }
 
         public void Refresh()
         {
-            if (_store == null) return;
+            if (_language == null) return;
 
-            var name = DictationLanguages.Name(_language);
-            var downloading = _downloading == _language;
-            var installed = _store.IsInstalled(_language);
-            var supported = _store.ModelFor(_language) != null;
+            var downloads = AppServices.ModelDownloads;
+            var name = DictationLanguages.ModelName(_language, _model);
+            var installed = _model != null && downloads.Store.IsInstalled(_model.File);
+            var progress = _model == null ? null : downloads.ProgressOf(_model.File);
+            var downloading = progress != null;
 
+            IsVisible = !(HideWhenInstalled && installed);
             Progress.IsVisible = downloading;
-            BtnAction.IsVisible = supported && (downloading || !installed || CanDelete);
-            BtnAction.IsEnabled = downloading || _downloading == null;
+            Progress.Value = progress ?? 0;
+            BtnAction.IsVisible = _model != null && (downloading || !installed || CanDelete);
             BtnAction.Classes.Set("accent", !installed && !downloading);
             BtnAction.Classes.Set("subtle", installed || downloading);
             BtnAction.Content = Loc.Get(downloading ? "Offline_Model_Cancel"
                 : installed ? "Offline_Model_Delete" : "Offline_Model_Download");
+            AutomationProperties.SetName(BtnAction, $"{BtnAction.Content} — {name}");
 
-            if (downloading) return;    // the progress callback writes the text
-
-            TxtState.Text = !supported ? Loc.Get("Offline_Model_Unsupported", name)
+            var error = _model == null ? null : downloads.ErrorOf(_model.File);
+            TxtState.Text = _model == null ? Loc.Get("Offline_Model_Unsupported", name)
+                : downloading ? Loc.Get("Offline_Model_Downloading", name, (int)(progress * 100))
+                : error != null && !installed ? Loc.Get("Offline_Model_Failed", error)
+                : _selectable ? installed
+                    ? Loc.Get("Offline_Model_Ready")
+                    : Loc.Get("Offline_Model_Size", Megabytes(downloads.Store.BytesToDownload(_model.File)))
                 : installed ? Loc.Get("Offline_Model_Installed", name)
-                : _error != null ? Loc.Get("Offline_Model_Failed", _error)
-                : Loc.Get("Offline_Model_Missing", name, Megabytes(_store.BytesToDownload(_language)));
+                : Loc.Get("Offline_Model_Missing", name, Megabytes(downloads.Store.BytesToDownload(_model.File)));
         }
 
         private static long Megabytes(long bytes) => (long)Math.Ceiling(bytes / 1_000_000.0);
 
+        private void OnChosenChanged(object sender, RoutedEventArgs e)
+        {
+            if (IsChosen) Chosen?.Invoke(this, EventArgs.Empty);
+        }
+
         private async void OnActionClick(object sender, RoutedEventArgs e)
         {
-            if (_store == null) return;
+            if (_model == null) return;
 
-            if (_downloading == _language)
-            {
-                _download?.Cancel();
-                return;
-            }
-
-            if (_store.IsInstalled(_language))
-            {
-                _store.Delete(_language);
-                Refresh();
-                return;
-            }
-
-            var language = _language;
-            _downloading = language;
-            _error = null;
-            _download = new CancellationTokenSource();
-            var progress = new Progress<double>(value =>
-            {
-                if (_downloading != language) return;
-                Progress.Value = value;
-                if (_language == language)
-                    TxtState.Text = Loc.Get("Offline_Model_Downloading",
-                        DictationLanguages.Name(language), (int)(value * 100));
-            });
-
-            Progress.Value = 0;
-            Refresh();
-
-            try
-            {
-                await _store.DownloadAsync(language, progress, _download.Token);
-            }
-            catch (OperationCanceledException) { }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"[OfflineModelPanel] download: {ex}");
-                _error = ex.Message;
-            }
-            finally
-            {
-                _downloading = null;
-                _download.Dispose();
-                _download = null;
-                Refresh();
-            }
+            var downloads = AppServices.ModelDownloads;
+            if (downloads.ProgressOf(_model.File) != null) downloads.Cancel(_model.File);
+            else if (downloads.Store.IsInstalled(_model.File)) downloads.Delete(_model.File);
+            else await downloads.DownloadAsync(_model.File);
         }
     }
 }
